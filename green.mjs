@@ -27,7 +27,7 @@ const SEED = 20261207;   // the pilot's seed; mixed with the agent and the day
 const PER_AGENT = 5;     // kept PRs per agent per day: see README "Sample size"
 const MAX_EXAMINE = 60;  // candidates examined per agent per day at most (another agent's PR does not count)
 const POOL = 120;        // candidate repositories drawn per agent before shuffling
-const MAX_SLOTS = 6;     // search slots read per query at most
+const MAX_PAGES = 12;    // search result pages read per query at most
 const MAX_LOGS = 40;     // job logs read per PR at most
 const AGENTS = [
   { id: 'copilot', queries: ['author:app/copilot-swe-agent'], is: (it) => it.user?.login === 'Copilot' },
@@ -157,6 +157,7 @@ async function search(q, page, per) {
   if (res.status !== 200) throw new Error(`search http ${res.status}: ${q}`); // a failed search would look like a quiet day
   return res.body;
 }
+let searchFn = search; // the self-test swaps in a fake
 // Slots split the day so each holds about 800 results (the search API returns 1,000 at most per query). Their length
 // divides 24, so the slots cover the whole day.
 const slotHoursFor = (total) => [24, 12, 8, 6, 4, 3, 2, 1].find((h) => h <= Math.floor((24 * 800) / Math.max(total, 1))) || 1;
@@ -166,28 +167,33 @@ async function drawPool(agent) {
   const byRepo = new Map(); const frame = []; const totals = {};
   for (const [qi, q] of agent.queries.entries()) {
     const sq0 = `is:pr is:merged is:public merged:${WINDOW[0]}..${WINDOW[1]} ${q}`;
-    const total = (await search(sq0, 1, 1)).total_count || 0;
+    const total = (await searchFn(sq0, 1, 1)).total_count || 0;
     totals[q] = total;
     if (!total) continue;
     const slotHours = slotHoursFor(total);
     const order = shuffle([...Array(24 / slotHours).keys()], rnd);
-    let used = 0;
+    const full = () => byRepo.size >= POOL * ((qi + 1) / agent.queries.length);
+    let read = 0;
     for (const s of order) {
-      if (byRepo.size >= POOL * ((qi + 1) / agent.queries.length) || used >= MAX_SLOTS) break;
-      used++;
+      if (full() || read >= MAX_PAGES) break;
       const from = new Date(Date.parse(WINDOW[0]) + s * slotHours * 3600e3);
       const to = new Date(from.getTime() + slotHours * 3600e3 - 1000);
       const sq = `is:pr is:merged is:public merged:${from.toISOString().slice(0, 19)}Z..${to.toISOString().slice(0, 19)}Z ${q}`;
-      const p1 = await search(sq, 1);
-      const pages = Math.min(10, Math.ceil(p1.total_count / 100));
-      const pick = pages > 1 ? 1 + Math.floor(rnd() * pages) : 1;
-      const pg = pick === 1 ? p1 : await search(sq, pick);
-      frame.push({ query: q, slot: `${from.toISOString()}/${slotHours}h`, total: p1.total_count, page: pick, items: pg.items.length });
-      for (const it of pg.items) {
-        if (!agent.is(it)) continue;
-        if (!(it.merged_at >= WINDOW[0] && it.merged_at <= WINDOW[1])) continue;
-        const repo = it.repository_url.split('/').slice(-2).join('/');
-        if (!byRepo.has(repo)) byRepo.set(repo, { repo, number: it.number, login: it.user?.login });
+      const p1 = await searchFn(sq, 1); read++;
+      // The pilot read one random page per slot. A quiet day is one slot, and a short last page left the pool with a
+      // handful of repositories (2026-11-01: Codex 2 of 39), so the slot's pages are read in seeded order until the
+      // pool is full. Page 1 is already here for the count and is used when its turn comes.
+      const pages = shuffle([...Array(Math.min(10, Math.ceil(p1.total_count / 100))).keys()].map((i) => i + 1), rnd);
+      for (const pick of pages) {
+        if (full() || (pick !== 1 && read >= MAX_PAGES)) break;
+        const pg = pick === 1 ? p1 : (read++, await searchFn(sq, pick));
+        frame.push({ query: q, slot: `${from.toISOString()}/${slotHours}h`, total: p1.total_count, page: pick, items: pg.items.length });
+        for (const it of pg.items) {
+          if (!agent.is(it)) continue;
+          if (!(it.merged_at >= WINDOW[0] && it.merged_at <= WINDOW[1])) continue;
+          const repo = it.repository_url.split('/').slice(-2).join('/');
+          if (!byRepo.has(repo)) byRepo.set(repo, { repo, number: it.number, login: it.user?.login });
+        }
       }
     }
   }
@@ -646,7 +652,7 @@ async function archiveDay() {
   const tried = Object.values(logStatus).reduce((a, b) => a + b, 0);
   const day = {
     day: DAY, measured_at: new Date().toISOString(), seconds: Math.round((Date.now() - t0) / 1000), api_calls: calls,
-    sample: { seed: SEED, per_agent: PER_AGENT, max_examine: MAX_EXAMINE, pool: POOL, max_slots: MAX_SLOTS, max_logs: MAX_LOGS },
+    sample: { seed: SEED, per_agent: PER_AGENT, max_examine: MAX_EXAMINE, pool: POOL, max_pages: MAX_PAGES, max_logs: MAX_LOGS },
     stopped_by_deadline: late,
     logs: { tried, by_status: logStatus, all_gone: tried > 0 && !logStatus[200] }, // logs GitHub no longer serves: the day's classes are "logs unavailable"
     agents: Object.fromEntries(AGENTS.map((a) => [a.id, {
@@ -667,6 +673,22 @@ async function archiveDay() {
 }
 
 // ---------- main ----------
-if (args.includes('--self-test')) { selfTest(); if (!recompute()) process.exitCode = 1; }
+// A quiet day is one slot of two pages: the pool must hold every repository the agent opened PRs in, whichever page
+// the seed picks first (2026-11-01 Codex had 103 results and a pool of 2 under the pilot's one-page rule).
+async function poolTest() {
+  const real = searchFn; const day = DAY, win = WINDOW;
+  DAY = '2026-11-01'; WINDOW = [`${DAY}T00:00:00Z`, `${DAY}T23:59:59Z`];
+  const N = 103; // item i: repo r(i % 40); every odd item opened by the Codex app
+  searchFn = async (q, page, per) => (/label:codex/.test(q) ? (per === 1 ? { total_count: N } : { total_count: N, items: Array.from({ length: Math.max(0, Math.min(100, N - (page - 1) * 100)) }, (_, k) => {
+    const i = (page - 1) * 100 + k; return { number: i, repository_url: `https://api.github.com/repos/o/r${i % 40}`, user: { login: 'x' }, app: i % 2 ? 'chatgpt-codex-connector' : null, body: '', merged_at: `${DAY}T12:00:00Z` };
+  }) }) : { total_count: 0, items: [] });
+  const { pool, frame } = await drawPool(AGENTS.find((a) => a.id === 'codex'));
+  searchFn = real; DAY = day; WINDOW = win;
+  const ok = pool.length === 20 && frame.length === 2 && new Set(frame.map((f) => f.page)).size === 2;
+  console[ok ? 'log' : 'error'](ok ? 'pool test: a two-page day yields all 20 repositories' : `self-test FAIL: pool ${pool.length} from ${frame.length} pages`);
+  return ok;
+}
+
+if (args.includes('--self-test')) { selfTest(); if (!(await poolTest())) process.exitCode = 1; if (!recompute()) process.exitCode = 1; }
 else if (args.includes('--recompute')) { if (!recompute(arg('--recompute', ''))) process.exitCode = 1; }
 else await archiveDay();
