@@ -1,0 +1,210 @@
+{
+ "day": "2026-11-07",
+ "measured_at": "2026-12-07T18:30:06.152Z",
+ "seconds": 944,
+ "api_calls": {
+  "core": 498,
+  "search": 30
+ },
+ "sample": {
+  "seed": 20261207,
+  "per_agent": 5,
+  "max_examine": 60,
+  "pool": 120,
+  "max_pages": 12,
+  "max_logs": 40
+ },
+ "stopped_by_deadline": false,
+ "logs": {
+  "tried": 46,
+  "by_status": {
+   "200": 46
+  },
+  "all_gone": false
+ },
+ "agents": {
+  "copilot": {
+   "search_totals": {
+    "author:app/copilot-swe-agent": 878
+   },
+   "pool": 128,
+   "drawn": 37,
+   "kept": 5
+  },
+  "devin": {
+   "search_totals": {
+    "author:app/devin-ai-integration": 1007
+   },
+   "pool": 127,
+   "drawn": 27,
+   "kept": 5
+  },
+  "jules": {
+   "search_totals": {
+    "author:app/google-labs-jules": 148
+   },
+   "pool": 49,
+   "drawn": 18,
+   "kept": 5
+  },
+  "cursor": {
+   "search_totals": {
+    "author:app/cursor": 89,
+    "\"cursor.com/background-agent\" in:body": 9556
+   },
+   "pool": 125,
+   "drawn": 8,
+   "kept": 5
+  },
+  "codex": {
+   "search_totals": {
+    "label:codex": 127,
+    "\"https://chatgpt.com/codex/tasks\" in:body": 2
+   },
+   "pool": 26,
+   "drawn": 24,
+   "kept": 5
+  },
+  "claude-code": {
+   "search_totals": {
+    "\"Generated with Claude Code\" in:body": 198805
+   },
+   "pool": 187,
+   "drawn": 25,
+   "kept": 5
+  }
+ },
+ "frame": {
+  "copilot": [
+   {
+    "query": "author:app/copilot-swe-agent",
+    "slot": "2026-11-07T12:00:00.000Z/12h",
+    "total": 512,
+    "page": 5,
+    "items": 100
+   },
+   {
+    "query": "author:app/copilot-swe-agent",
+    "slot": "2026-11-07T12:00:00.000Z/12h",
+    "total": 512,
+    "page": 6,
+    "items": 12
+   },
+   {
+    "query": "author:app/copilot-swe-agent",
+    "slot": "2026-11-07T12:00:00.000Z/12h",
+    "total": 512,
+    "page": 2,
+    "items": 100
+   }
+  ],
+  "devin": [
+   {
+    "query": "author:app/devin-ai-integration",
+    "slot": "2026-11-07T12:00:00.000Z/12h",
+    "total": 698,
+    "page": 1,
+    "items": 100
+   },
+   {
+    "query": "author:app/devin-ai-integration",
+    "slot": "2026-11-07T12:00:00.000Z/12h",
+    "total": 698,
+    "page": 5,
+    "items": 100
+   },
+   {
+    "query": "author:app/devin-ai-integration",
+    "slot": "2026-11-07T12:00:00.000Z/12h",
+    "total": 698,
+    "page": 2,
+    "items": 100
+   },
+   {
+    "query": "author:app/devin-ai-integration",
+    "slot": "2026-11-07T12:00:00.000Z/12h",
+    "total": 698,
+    "page": 3,
+    "items": 100
+   },
+   {
+    "query": "author:app/devin-ai-integration",
+    "slot": "2026-11-07T12:00:00.000Z/12h",
+    "total": 698,
+    "page": 7,
+    "items": 98
+   }
+  ],
+  "jules": [
+   {
+    "query": "author:app/google-labs-jules",
+    "slot": "2026-11-07T00:00:00.000Z/24h",
+    "total": 148,
+    "page": 2,
+    "items": 48
+   },
+   {
+    "query": "author:app/google-labs-jules",
+    "slot": "2026-11-07T00:00:00.000Z/24h",
+    "total": 148,
+    "page": 1,
+    "items": 100
+   }
+  ],
+  "cursor": [
+   {
+    "query": "author:app/cursor",
+    "slot": "2026-11-07T00:00:00.000Z/24h",
+    "total": 89,
+    "page": 1,
+    "items": 89
+   },
+   {
+    "query": "\"cursor.com/background-agent\" in:body",
+    "slot": "2026-11-07T10:00:00.000Z/2h",
+    "total": 726,
+    "page": 4,
+    "items": 100
+   }
+  ],
+  "codex": [
+   {
+    "query": "label:codex",
+    "slot": "2026-11-07T00:00:00.000Z/24h",
+    "total": 127,
+    "page": 2,
+    "items": 27
+   },
+   {
+    "query": "label:codex",
+    "slot": "2026-11-07T00:00:00.000Z/24h",
+    "total": 127,
+    "page": 1,
+    "items": 100
+   },
+   {
+    "query": "\"https://chatgpt.com/codex/tasks\" in:body",
+    "slot": "2026-11-07T00:00:00.000Z/24h",
+    "total": 2,
+    "page": 1,
+    "items": 2
+   }
+  ],
+  "claude-code": [
+   {
+    "query": "\"Generated with Claude Code\" in:body",
+    "slot": "2026-11-07T16:00:00.000Z/1h",
+    "total": 10381,
+    "page": 3,
+    "items": 100
+   },
+   {
+    "query": "\"Generated with Claude Code\" in:body",
+    "slot": "2026-11-07T16:00:00.000Z/1h",
+    "total": 10381,
+    "page": 5,
+    "items": 100
+   }
+  ]
+ }
+}
