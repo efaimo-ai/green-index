@@ -6,6 +6,7 @@
 // A month with no archived PR is an error, not an empty report.
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -25,19 +26,55 @@ const meta = days.map((d) => JSON.parse(fs.readFileSync(path.join(dir, d, 'day.j
 const rows = days.flatMap((d) => fs.readFileSync(path.join(dir, d, 'prs.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)));
 if (!rows.length) { console.error(`${month}: no archived PR in ${dir}`); process.exit(1); }
 
+// The headline count takes one PR per repository per agent for the month: of an agent's PRs from one repository, the
+// first in seeded order (sha-1 of seed, month, agent, repository and PR number) stands for it. README "Sample size".
+const seed = meta[0].sample.seed;
+const order = (k) => crypto.createHash('sha1').update(`${seed}:${month}:${k.agent}:${k.repo}#${k.pr}`).digest('hex');
+const firsts = new Map();
+for (const k of rows) { const id = `${k.agent} ${k.repo}`; const f = firsts.get(id); if (!f || order(k) < order(f)) firsts.set(id, k); }
+const heads = [...firsts.values()];
+
+const is = (...cs) => (k) => cs.includes(k.class);
+const decided = is('all ran', 'some ran', 'none ran');
 const pct = (a, b) => (b ? `${((100 * a) / b).toFixed(1)}%` : '-');
-const line = (name, ks) => {
-  const n = (c) => ks.filter((k) => k.class === c).length;
-  const und = UNDECIDED.reduce((a, c) => a + n(c), 0);
-  return `| ${name} | ${ks.length} | ${n('all ran')} | ${n('some ran')} | ${n('none ran')} | ${n('no test job found')} | ${und} | ${ks.filter((k) => k.merged_red).length} |`;
+// A share with its 95% interval, repositories as clusters: one repository drawn on many days is not that many
+// independent PRs. Ratio estimator, linearized variance with G/(G-1), normal approximation (rough for small counts).
+const share = (ks, yes) => {
+  if (!ks.length) return '-';
+  const g = new Map(); for (const k of ks) { const c = g.get(k.repo) || [0, 0]; c[0] += yes(k) ? 1 : 0; c[1]++; g.set(k.repo, c); }
+  const p = ks.filter(yes).length / ks.length;
+  const ss = [...g.values()].reduce((a, [hits, n]) => a + (hits - p * n) ** 2, 0);
+  return `${(100 * p).toFixed(1)}%${g.size > 1 ? ` ±${((196 * Math.sqrt((g.size / (g.size - 1)) * ss)) / ks.length).toFixed(1)}` : ''}`;
 };
+const table = (ks, counted) => {
+  const line = (name, xs) => `| ${name} | ${xs.length} | ${xs.filter(is('all ran')).length} | ${xs.filter(is('some ran')).length} | ${xs.filter(is('none ran')).length} | ${xs.filter(is('no test job found')).length} | ${xs.filter(is(...UNDECIDED)).length} | ${xs.filter((k) => k.merged_red).length} | ${share(xs, is('all ran'))} |`;
+  return [
+    `| agent | ${counted} | all ran | some ran | none ran | no test job | undecided | merged with a failing test job | all ran, share ±95% |`,
+    '|---|---|---|---|---|---|---|---|---|',
+    ...AGENTS.map(([id, name]) => line(name, ks.filter((k) => k.agent === id))),
+    line('All', ks),
+  ];
+};
+const notes = (ks) => {
+  const dec = ks.filter(decided); const n = (c) => ks.filter(is(c)).length; const red = ks.filter((k) => k.merged_red).length;
+  return [
+    `- Decided (all, some or none ran): ${dec.length} of ${ks.length}. None ran among the decided: ${n('none ran')} (${share(dec, is('none ran'))}).`,
+    `- No trace of the changed tests in the head commit's CI (none ran plus no test job): ${n('none ran') + n('no test job found')} of ${ks.length} (${share(ks, is('none ran', 'no test job found'))}).`,
+    `- Undecided, by reason: ${UNDECIDED.map((c) => `${c} ${n(c)}`).join(', ')}.`,
+    `- Merged with a failing test job: ${red} of ${ks.length} (${pct(red, ks.length)}).`,
+  ];
+};
+
 const missing = Array.from({ length: inMonth }, (_, i) => String(i + 1).padStart(2, '0')).filter((d) => !days.includes(d));
 const gone = meta.filter((d) => d.logs.all_gone).map((d) => d.day.slice(8));
-const n = (c) => rows.filter((k) => k.class === c).length;
-const decided = n('all ran') + n('some ran') + n('none ran');
 const perDay = meta[0]?.sample.per_agent;
 // one repository can be drawn on many days: say how much of each agent's month the largest one is
 const most = (ks) => { const c = {}; for (const k of ks) c[k.repo] = (c[k.repo] || 0) + 1; return Math.max(0, ...Object.values(c)); };
+// logs GitHub did not serve (deleted, or the repository's retention was shorter than the backfill's delay)
+const byStatus = {}; for (const d of meta) for (const [s, c] of Object.entries(d.logs.by_status)) byStatus[s] = (byStatus[s] || 0) + c;
+const tried = meta.reduce((a, d) => a + d.logs.tried, 0); const lost = tried - (byStatus[200] || 0);
+const blocked = rows.filter((k) => UNDECIDED.includes(k.class) && Object.values(k.file_status).includes('unreadable')).length;
+const num = (x) => x.toLocaleString('en-US');
 
 const L = [
   `# Green Index, ${month}`,
@@ -46,18 +83,24 @@ const L = [
   '',
   `- Days archived: ${days.length} of ${inMonth}${missing.length ? ` (missing: ${missing.join(', ')})` : ''}.`,
   `- Sample: up to ${perDay} PRs per agent per day, seeded, one PR per repository per agent per day.`,
-  `- Days whose job logs GitHub no longer served when they were archived: ${gone.length ? gone.join(', ') : 'none'}.`,
+  `- Job logs GitHub did not serve when the day was archived: ${num(lost)} of ${num(tried)}${lost ? ` (${Object.entries(byStatus).filter(([s]) => s !== '200').map(([s, c]) => `HTTP ${s} ${c}`).join(', ')})` : ''}, which left ${blocked} PRs undecided. Days with no log served at all: ${gone.length ? gone.join(', ') : 'none'}.`,
   '',
-  '| agent | PRs measured | all ran | some ran | none ran | no test job | undecided | merged with a failing test job |',
-  '|---|---|---|---|---|---|---|---|',
-  ...AGENTS.map(([id, name]) => line(name, rows.filter((k) => k.agent === id))),
-  line('All', rows),
+  '## One PR per repository per agent',
   '',
-  `- Decided (all, some or none ran): ${decided} of ${rows.length}. None ran among the decided: ${n('none ran')} (${pct(n('none ran'), decided)}).`,
-  `- No trace of the changed tests in the head commit's CI (none ran plus no test job): ${n('none ran') + n('no test job found')} of ${rows.length} (${pct(n('none ran') + n('no test job found'), rows.length)}).`,
-  `- Undecided, by reason: ${UNDECIDED.map((c) => `${c} ${n(c)}`).join(', ')}.`,
-  `- Merged with a failing test job: ${rows.filter((k) => k.merged_red).length} of ${rows.length} (${pct(rows.filter((k) => k.merged_red).length, rows.length)}).`,
-  `- Repositories: ${new Set(rows.map((k) => k.repo)).size} for ${rows.length} PRs. The sample takes one PR per repository per agent per day, so a busy repository can recur across days. Most PRs from one repository: ${AGENTS.map(([id, name]) => { const ks = rows.filter((k) => k.agent === id); return `${name} ${most(ks)} of ${ks.length}`; }).join(', ')}.`,
+  `The headline count. A repository can be drawn on several days of the month; here it counts once for each agent, by the PR that comes first in seeded order. ${heads.length} of the ${rows.length} PRs measured. Each share carries a 95% interval with repositories as clusters (normal approximation, rough for small counts).`,
+  '',
+  ...table(heads, 'PRs counted'),
+  '',
+  ...notes(heads),
+  '',
+  '## Every PR measured',
+  '',
+  'One PR per repository per agent per day, as archived, so a busy repository counts once for every day it was drawn. The intervals treat repositories as clusters, which widens them where one repository gave an agent many PRs.',
+  '',
+  ...table(rows, 'PRs measured'),
+  '',
+  ...notes(rows),
+  `- Repositories: ${new Set(rows.map((k) => k.repo)).size} for ${rows.length} PRs. Most PRs from one repository: ${AGENTS.map(([id, name]) => { const ks = rows.filter((k) => k.agent === id); return `${name} ${most(ks)} of ${ks.length}`; }).join(', ')}.`,
   '',
   '## Definitions',
   '',
@@ -70,6 +113,11 @@ const L = [
   'Agents are identified by the author or the app that opened the PR; Claude Code, which has no bot identity, by its footer line. The rules are in `green.mjs` and `README.md`.',
   '',
 ];
+// house style: the report and the evidence lines this repository wrote carry no en or em dash; the kept log lines are
+// other people's text and stay as they were (README "What is kept from a log")
+const DASH = new RegExp(`[${String.fromCodePoint(0x2013, 0x2014)}]`);
+const dashed = rows.filter((k) => Object.values(k.evidence).some((e) => e && DASH.test(e.line))).length;
+if (DASH.test(L.join('\n')) || dashed) { console.error(`${month}: an en or em dash in the report or in ${dashed} PRs' evidence lines`); process.exit(1); }
 fs.mkdirSync(path.join(HERE, 'reports'), { recursive: true });
 fs.writeFileSync(path.join(HERE, 'reports', `${month}.md`), L.join('\n'));
-console.log(`reports/${month}.md: ${rows.length} PRs over ${days.length} days`);
+console.log(`reports/${month}.md: ${rows.length} PRs over ${days.length} days, ${heads.length} counted once per repository per agent`);

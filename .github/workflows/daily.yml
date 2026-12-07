@@ -1,4 +1,5 @@
-# Archives the agent PRs merged on one UTC day (yesterday by default) under data/YYYY/MM/DD/.
+# Archives the agent PRs merged on one UTC day (yesterday by default) under data/YYYY/MM/DD/, then the oldest day of the
+# last 14 that is missing; a day missing longer than that fails the run, so GitHub mails it.
 # Reads other repositories through the GitHub API only (GET); nothing is cloned or run.
 # A day that is already archived is skipped, so a rerun is safe.
 name: daily
@@ -35,7 +36,7 @@ jobs:
       - name: Self-test (rule cases, then every archived day recomputed from its kept lines)
         run: node --version && node green.mjs --self-test
 
-      - name: Archive one day
+      - name: Archive yesterday, then one missing day of the last 14
         env:
           GH_TOKEN: ${{ github.token }}
           DAY: ${{ inputs.day }}
@@ -46,12 +47,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X GET rate_limit --jq '.resources | "core \(.core.remaining) of \(.core.limit), search \(.search.remaining) of \(.search.limit)"'
 
+      # also after a failed archive step: a day is on disk only once it recomputed and has its day.json, so what is there is whole
       - name: Commit
+        if: ${{ !cancelled() }}
         run: |
           git config user.name "efaimo ai"
           git config user.email hello@efaimo.ai
           git add data
           if git diff --cached --quiet; then echo "nothing new to commit"; exit 0; fi
-          git commit -q -m "data: $(tail -1 "$RUNNER_TEMP/out.txt")"
+          git commit -q -m "data: $(grep '^archived ' "$RUNNER_TEMP/out.txt" | paste -sd ';' -)"
           # a local backfill or another run may push in between: rebase and try again
           for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && exit 0; sleep $((i * 5)); done; exit 1

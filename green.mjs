@@ -4,7 +4,8 @@
 // Question: when an agent's merged PR adds or changes test files, do those paths appear in the CI logs of the PR's
 // head commit? Read-only toward every other repository: each GitHub call is `gh api -X GET`; nothing is cloned or run.
 //
-//   node green.mjs [--day YYYY-MM-DD] [--cache-dir <dir>]   archive one UTC day (default: yesterday) to data/YYYY/MM/DD/
+//   node green.mjs [--day YYYY-MM-DD] [--cache-dir <dir>]   archive one UTC day to data/YYYY/MM/DD/; without --day:
+//        yesterday, then the oldest missing day of the last 14, then fail if an older day is missing
 //        [--max-per-hour N] [--search-gap-ms N] [--minutes N] pacing for a shared token; a deadline for the sampling
 //   node green.mjs --recompute [YYYY | YYYY-MM | YYYY-MM-DD]   recompute every stored class from the stored log lines
 //   node green.mjs --self-test                                 offline rule cases, then --recompute over the archive
@@ -120,10 +121,10 @@ async function ghRaw(url, extra = []) {
     }
   }
 }
+const coreLeft = () => run('gh', ['api', '-X', 'GET', 'rate_limit'], { windowsHide: true }).then((r) => JSON.parse(r.stdout).resources.core, () => null);
 async function watchRate() {
-  const r = await run('gh', ['api', '-X', 'GET', 'rate_limit'], { windowsHide: true }).catch(() => null);
-  if (!r) return;
-  const core = JSON.parse(r.stdout).resources.core;
+  const core = await coreLeft();
+  if (!core) return;
   if (core.remaining < 200) { const wait = core.reset * 1000 - Date.now() + 5000; log(`rate: ${core.remaining} left, waiting ${Math.round(wait / 1000)}s`); await sleep(Math.max(wait, 0)); }
 }
 // JSON GET; `keep` trims what is cached (large trees).
@@ -181,8 +182,8 @@ async function drawPool(agent) {
       const sq = `is:pr is:merged is:public merged:${from.toISOString().slice(0, 19)}Z..${to.toISOString().slice(0, 19)}Z ${q}`;
       const p1 = await searchFn(sq, 1); read++;
       // The pilot read one random page per slot. A quiet day is one slot, and a short last page left the pool with a
-      // handful of repositories (2026-11-01: Codex 2 of 39), so the slot's pages are read in seeded order until the
-      // pool is full. Page 1 is already here for the count and is used when its turn comes.
+      // handful of repositories (2026-11-01: Codex 2 of the 18 its app's 53 PRs came from), so the slot's pages are
+      // read in seeded order until the pool is full. Page 1 is already here for the count and is used when its turn comes.
       const pages = shuffle([...Array(Math.min(10, Math.ceil(p1.total_count / 100))).keys()].map((i) => i + 1), rnd);
       for (const pick of pages) {
         if (full() || (pick !== 1 && read >= MAX_PAGES)) break;
@@ -299,7 +300,8 @@ function findPath(lines, p, used) {
       if (line.length > 2000 || !line.includes(s) || !hit(line, s)) continue;
       if (used) { used.add(i); for (let k = i + 1; k < lines.length && PROGRESS_ROW.test(lines[k]); k++) used.add(k); } // skipOnly reads on
       if (dotted && !UNITTEST_LINE.test(line)) continue;
-      const l = line.trim().slice(0, 160).replace(DASHES, '-'); // house style: no en or em dash in stored text, test names included
+      // house style: the evidence line is our text, so no en or em dash; the kept log lines are other people's and stay as they were
+      const l = line.trim().slice(0, 160).replace(DASHES, '-');
       if (RESULT_LINE.test(line) && !DURATION_LINE.test(line) && !NODEID_ONLY.test(line)) {
         if (skipOnly(line, s, lines, i)) keep({ tier, kind: 'result', skipped: true, line: l }, base ? 1 : 4);
         else if (base) keep({ tier, kind: 'result', line: l }, 1);
@@ -356,6 +358,10 @@ function readJob(j, lines, tests, match, used) {
   }
   return tj;
 }
+// Every job read also keeps its step commands (from 2026-12-07): a "no test job" PR keeps no other line, and a later
+// rule (node --test, bun, mocha) could re-judge it from them once GitHub has deleted the log. They come from the log
+// the live run read whole, so recompute gives the same answers with them.
+const keepSteps = (lines, used) => { for (const [i, l] of lines.entries()) if (l.startsWith('##[group]Run ')) used.add(i); };
 // Kept lines back into a log: runs that were not adjacent are split by a line no rule can match or read across.
 const GAP = '\u0000';
 function rebuild(kept) {
@@ -459,6 +465,7 @@ async function examine(agent, c) {
     if (lg.status !== 200) { logsFailed++; read.push({ id: j.id, status: lg.status, lines: [] }); continue; }
     const lines = cleanLog(lg.text).split('\n');
     const used = new Set();
+    keepSteps(lines, used);
     const tj = readJob(j, lines, tests, match, used);
     if (tj) testJobs.push(tj);
     read.push({ id: j.id, status: 200, lines: [...used].sort((a, b) => a - b).map((i) => [i, lines[i]]) });
@@ -512,6 +519,7 @@ function recomputePr(row, kept) {
   same('evidence', Object.fromEntries(tests.map((t) => [t.path, match[t.path] || null])), row.evidence);
   same('test_jobs', testJobs.map((j) => [j.id, j.runners, listsOut(j.lists)]), row.ci.test_jobs.map((j) => [j.id, j.runners, j.lists]));
   same('logs', [logsTried, logsFailed], [row.ci.logs_tried, row.ci.logs_failed]);
+  same('merged_red', row.merged_red, row.ci.test_jobs.some((j) => j.conclusion === 'failure')); // the report counts it
   return diffs;
 }
 const dayDir = (day) => path.join(DATA, ...day.split('-'));
@@ -525,20 +533,26 @@ function archivedDays(prefix = '') {
   }
   return out.sort();
 }
+// One day's rows against its kept lines and its day.json: [rows, failures].
+function recomputeDay(day, meta = JSON.parse(fs.readFileSync(path.join(dayDir(day), 'day.json'), 'utf8'))) {
+  const rows = readJsonl(path.join(dayDir(day), 'prs.jsonl'));
+  const kept = new Map(zlib.gunzipSync(fs.readFileSync(path.join(dayDir(day), 'lines.jsonl.gz'))).toString('utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).map((k) => [`${k.repo}#${k.pr}`, k]));
+  let bad = 0;
+  const fail = (m) => { bad++; console.error(`recompute FAIL ${day} ${m}`); };
+  for (const row of rows) {
+    const k = kept.get(`${row.repo}#${row.pr}`);
+    const diffs = k ? recomputePr(row, k) : ['no stored lines'];
+    if (diffs.length) fail(`${row.agent} ${row.repo}#${row.pr}: ${diffs.join(', ')}`);
+  }
+  // a row lost from prs.jsonl leaves every other row valid: count them against what the run kept
+  for (const [a, { kept: n }] of Object.entries(meta.agents)) { const got = rows.filter((r) => r.agent === a).length; if (got !== n) fail(`${a}: ${got} rows in prs.jsonl, day.json kept ${n}`); }
+  return [rows.length, bad];
+}
 // Every stored PR of the matching days; nothing to compare is a failure, not a pass.
 function recompute(prefix = '') {
   let prs = 0, bad = 0;
   const days = archivedDays(prefix);
-  for (const day of days) {
-    const rows = readJsonl(path.join(dayDir(day), 'prs.jsonl'));
-    const kept = new Map(zlib.gunzipSync(fs.readFileSync(path.join(dayDir(day), 'lines.jsonl.gz'))).toString('utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).map((k) => [`${k.repo}#${k.pr}`, k]));
-    for (const row of rows) {
-      prs++;
-      const k = kept.get(`${row.repo}#${row.pr}`);
-      const diffs = k ? recomputePr(row, k) : ['no stored lines'];
-      if (diffs.length) { bad++; console.error(`recompute FAIL ${day} ${row.agent} ${row.repo}#${row.pr}: ${diffs.join(', ')}`); }
-    }
-  }
+  for (const day of days) { const [n, b] = recomputeDay(day); prs += n; bad += b; }
   if (!prs) { console.error(`recompute FAIL: no archived PR matches "${prefix}"`); return false; }
   console.log(`recompute: ${prs - bad}/${prs} PRs over ${days.length} days give the stored class, file status and evidence`);
   return !bad;
@@ -596,9 +610,9 @@ function selfTest() {
   ok([1, 26, 800, 801, 1724, 2380, 20000, 1e7].every((t) => 24 % slotHoursFor(t) === 0) && slotHoursFor(26) === 24 && slotHoursFor(1724) === 8 && slotHoursFor(1e7) === 1, 'day slots divide 24 and shrink with volume');
   const fake = (logLines, tests, jobs = [{ id: 1 }]) => { // live read with `used`, then recompute from the kept lines only
     const match = {}; const tj = [];
-    const read = jobs.map((j) => { const used = new Set(); const t = readJob(j, logLines, tests, match, used); if (t) tj.push(t); return { id: j.id, status: 200, lines: [...used].sort((a, b) => a - b).map((i) => [i, logLines[i]]) }; });
+    const read = jobs.map((j) => { const used = new Set(); keepSteps(logLines, used); const t = readJob(j, logLines, tests, match, used); if (t) tj.push(t); return { id: j.id, status: 200, lines: [...used].sort((a, b) => a - b).map((i) => [i, logLines[i]]) }; });
     const { status, cls } = classify({ tests, match, testJobs: tj, logsFailed: 0, eligible: jobs, external: [] });
-    const row = { class: cls, file_status: status, test_files: tests, evidence: Object.fromEntries(tests.map((t) => [t.path, match[t.path] || null])), ci: { jobs_eligible: jobs.length, external_checks: [], logs_tried: jobs.length, logs_failed: 0, test_jobs: tj.map((j) => ({ id: j.id, runners: j.runners, lists: listsOut(j.lists) })) } };
+    const row = { class: cls, file_status: status, merged_red: false, test_files: tests, evidence: Object.fromEntries(tests.map((t) => [t.path, match[t.path] || null])), ci: { jobs_eligible: jobs.length, external_checks: [], logs_tried: jobs.length, logs_failed: 0, test_jobs: tj.map((j) => ({ id: j.id, runners: j.runners, lists: listsOut(j.lists) })) } };
     return { row, read, kept: read.reduce((a, j) => a + j.lines.length, 0) };
   };
   const big = ['setup', '==== test session starts ====', ...Array(300).fill('noise line'), 'tests/test_k.py ssssssss [ 30%]', 'ssssssss [ 31%]', '......s. [ 32%]', 'tests/test_q.py ssss [ 40%]', ...Array(300).fill('more noise'), 'tests/unit/test_p.py::test_x PASSED [ 90%]', '', '  12 passed, 4 skipped in 3.10s'];
@@ -610,13 +624,17 @@ function selfTest() {
   ok(recomputePr(f1.row, without('session starts')).includes('class') && recomputePr(f1.row, without('test_p.py')).includes('file_status'), 'a kept line removed changes what is recomputed');
   const vt = (kept) => INVOKED.vitest[1].test(rebuild(kept).join('\n'));
   ok(rebuild([[3, 'a'], [4, 'b'], [9, 'c']]).join('|') === `a|b|${GAP}|c` && vt([[1, 'Test Files'], [2, '  3 passed (3)']]) && !vt([[1, 'Test Files'], [5, '  3 passed (3)']]), 'a gap splits runs that were not adjacent');
+  const f3 = fake(['##[group]Run npm test', '> node --test', 'ok 1 - a'], [T('src/a.test.ts', 'vitest')]);
+  ok(f3.row.class === 'no test job found' && f3.kept === 1 && !recomputePr(f3.row, { jobs: f3.read }).length, 'a job with no runner keeps its step command, which changes nothing');
+  ok(recomputePr({ ...f1.row, merged_red: true }, { jobs: f1.read }).join() === 'merged_red', 'merged_red must follow the test jobs');
+  ok(missingDays(['2026-11-01', '2026-11-03'], '2026-11-05').join() === '2026-11-02,2026-11-04,2026-11-05' && !missingDays([], '2026-11-05').length, 'missing days run from the first archived day to yesterday');
   console.log(process.exitCode ? 'self-test: failed' : `self-test: ${n} cases passed`);
 }
 
 // ---------- one day ----------
-async function archiveDay() {
-  const yesterday = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
-  DAY = arg('--day') || yesterday;
+const DEADLINE = Date.now() + Number(arg('--minutes', 45)) * 60e3; // sampling stops this long after the run started, over every day it archives
+async function archiveDay(d) {
+  DAY = d;
   if (!/^\d{4}-\d\d-\d\d$/.test(DAY) || Number.isNaN(Date.parse(DAY))) { console.error(`bad --day ${DAY}`); process.exit(2); }
   if (Date.parse(`${DAY}T23:59:59Z`) >= Date.now()) { console.error(`${DAY} has not ended in UTC`); process.exit(2); }
   WINDOW = [`${DAY}T00:00:00Z`, `${DAY}T23:59:59Z`];
@@ -624,7 +642,7 @@ async function archiveDay() {
   if (fs.existsSync(path.join(dir, 'day.json'))) { console.log(`day ${DAY} is already archived: skipped`); return; }
   CACHE = arg('--cache-dir') || path.join(os.tmpdir(), 'green-index-cache');
   for (const d of ['api', 'logs']) fs.mkdirSync(path.join(CACHE, d), { recursive: true });
-  const t0 = Date.now(); const deadline = t0 + Number(arg('--minutes', 45)) * 60e3;
+  const t0 = Date.now(); calls.core = calls.search = 0; // day.json counts this day's calls only
   const pools = {};
   for (const a of AGENTS) { pools[a.id] = await drawPool(a); log(`${DAY} ${a.id}: pool ${pools[a.id].pool.length}`); }
   let late = false;
@@ -633,7 +651,7 @@ async function archiveDay() {
     for (const [draw, c] of pools[a.id].pool.entries()) {
       // a candidate that turns out to be another agent's (or nobody's) PR does not use up the cap
       if (kept.length >= PER_AGENT || cands.filter((x) => !x.reason.startsWith('not this agent')).length >= MAX_EXAMINE) break;
-      if (Date.now() > deadline) { late = true; break; }
+      if (Date.now() > DEADLINE) { late = true; break; }
       let res;
       try { res = await examine(a, c); } catch (e) { res = { agent: a.id, repo: c.repo, pr: c.number, reason: `error ${String(e.message).slice(0, 60)}` }; }
       cands.push({ agent: a.id, draw, repo: c.repo, pr: c.number, reason: res.reason });
@@ -643,7 +661,7 @@ async function archiveDay() {
     return { kept, cands };
   }));
   const kept = results.flatMap((x) => x.kept); const cands = results.flatMap((x) => x.cands);
-  // An empty day is a bug until shown otherwise: nothing is written, so the next run tries the day again.
+  // An empty day is a bug until shown otherwise: nothing is written, so a later run tries the day again (main).
   if (!kept.length) { console.error(`${DAY}: nothing kept from ${cands.length} candidates: treat as a failure`); process.exit(1); }
   const lines = kept.map((k) => ({ repo: k.repo, pr: k.pr, jobs: k.read }));
   const logStatus = {};
@@ -665,10 +683,13 @@ async function archiveDay() {
   fs.writeFileSync(path.join(dir, 'prs.jsonl'), kept.map((k) => JSON.stringify(k)).join('\n') + '\n');
   fs.writeFileSync(path.join(dir, 'candidates.jsonl'), cands.map((k) => JSON.stringify(k)).join('\n') + '\n');
   fs.writeFileSync(path.join(dir, 'lines.jsonl.gz'), zlib.gzipSync(lines.map((k) => JSON.stringify(k)).join('\n') + '\n', { level: 9 }));
-  fs.writeFileSync(path.join(dir, 'day.json'), JSON.stringify(day, null, 1) + '\n'); // last: its presence marks the day done
   const by = (a) => kept.filter((k) => k.agent === a).map((k) => k.class);
   for (const a of AGENTS) log(`${DAY} ${a.id}: ${by(a.id).length} kept (${Object.entries(by(a.id).reduce((m, c) => ((m[c] = (m[c] || 0) + 1), m), {})).map(([c, v]) => `${c} ${v}`).join(', ')})`);
-  if (!recompute(DAY)) process.exit(1); // the day just written must recompute from its own kept lines
+  // the day must recompute from its own kept lines before it counts as done; if not, nothing of it stays to be committed
+  const [n, bad] = recomputeDay(DAY, day);
+  if (bad) { fs.rmSync(dir, { recursive: true, force: true }); console.error(`${DAY}: ${bad} failures over ${n} rows: nothing written`); process.exit(1); }
+  fs.writeFileSync(path.join(dir, 'day.json'), JSON.stringify(day, null, 1) + '\n'); // last: its presence marks the day done
+  console.log(`recompute: ${n}/${n} PRs of ${DAY} give the stored class, file status and evidence`);
   console.log(`archived ${DAY}: ${kept.length} PRs, ${calls.core} core and ${calls.search} search calls, ${day.seconds}s`);
 }
 
@@ -689,6 +710,30 @@ async function poolTest() {
   return ok;
 }
 
+// Days from the first archived one to `last` that have no day.json, oldest first.
+function missingDays(done, last) {
+  const out = [];
+  for (let d = done[0]; d && d <= last; d = new Date(Date.parse(d) + 864e5).toISOString().slice(0, 10)) if (!done.includes(d)) out.push(d);
+  return out;
+}
+const BACKFILL = 14; // days a run without --day looks back for a missing day, well inside GitHub's default 90-day log retention
+
 if (args.includes('--self-test')) { selfTest(); if (!(await poolTest())) process.exitCode = 1; if (!recompute()) process.exitCode = 1; }
 else if (args.includes('--recompute')) { if (!recompute(arg('--recompute', ''))) process.exitCode = 1; }
-else await archiveDay();
+else if (arg('--day')) await archiveDay(arg('--day'));
+else {
+  // Yesterday, then the oldest missing day of the last 14: one a run, and only with a day's calls to spare and the time
+  // for it, so a failed or skipped run is made up within days. A day missing longer than that fails the run, so it is
+  // mailed instead of found in the month's report.
+  const ago = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+  await archiveDay(ago(1));
+  const missing = missingDays(archivedDays(), ago(1));
+  const fill = missing.find((d) => d >= ago(BACKFILL));
+  if (fill) {
+    const core = DEADLINE - Date.now() > 30 * 60e3 ? await coreLeft() : null; // a day takes up to 680 core calls and 10 minutes
+    if (core?.remaining >= 800) await archiveDay(fill);
+    else console.error(`${fill} is missing and not filled this run: ${core ? `${core.remaining} core calls left` : 'no time or no rate_limit answer'}`);
+  }
+  const old = missing.filter((d) => d < ago(BACKFILL));
+  if (old.length) { console.error(`missing for more than ${BACKFILL} days, beyond what a run fills: ${old.join(', ')}`); process.exitCode = 1; }
+}

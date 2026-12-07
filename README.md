@@ -16,11 +16,11 @@ data/YYYY/MM/DD/prs.jsonl       one row per measured PR (the pilot's data.jsonl 
 data/YYYY/MM/DD/candidates.jsonl every candidate drawn and why it was kept or dropped
 data/YYYY/MM/DD/lines.jsonl.gz  per measured PR and per job log read: HTTP status, and the lines the decision read with their line numbers
 reports/YYYY-MM.md              the month's numbers per agent and overall
-.github/workflows/daily.yml     03:17 UTC every day: self-test, archive yesterday, commit
+.github/workflows/daily.yml     03:17 UTC every day: self-test, archive yesterday and one missing day, commit
 .github/workflows/monthly.yml   06:41 UTC on the 2nd: recompute last month, write its report, commit
 ```
 
-`day.json` is written last, and a day that has one is skipped, so a run that died halfway or a second run of the same day does no harm.
+`day.json` is written last, once the day's rows recompute from its kept lines, and a day that has one is skipped, so a run that died halfway or a second run of the same day does no harm.
 
 ## One day
 
@@ -35,7 +35,7 @@ The six agents, their search queries and the rule that decides whose PR it is ar
 | Codex | `label:codex`, `"https://chatgpt.com/codex/tasks" in:body` | opened by the app `chatgpt-codex-connector` |
 | Claude Code | `"Generated with Claude Code" in:body` | author `claude[bot]`, the app `claude`, or the footer line |
 
-For each query the day is cut into slots of 1 to 24 hours (a length that divides 24) so that one slot holds about 800 results, because the search API returns at most 1,000 per query. The order of the slots, and of the pages inside each slot, comes from a fixed seed (20261207, mixed with the agent and the day), and pages are read in that order until about 120 repositories are in the pool or 12 pages have been read for the query. The pilot read one random page per slot, which over 30 days was enough; on a quiet day the whole day is one slot, and a short last page left 2026-11-01's Codex pool with 2 repositories out of 39. One PR per repository is kept as a candidate. The candidates are shuffled with the same seed and examined in that order until 5 are kept or 60 have been examined; a candidate that turns out to be another agent's PR does not count toward the 60.
+For each query the day is cut into slots of 1 to 24 hours (a length that divides 24) so that one slot holds about 800 results, because the search API returns at most 1,000 per query. The order of the slots, and of the pages inside each slot, comes from a fixed seed (20261207, mixed with the agent and the day), and pages are read in that order until about 120 repositories are in the pool or 12 pages have been read for the query. The pilot read one random page per slot, which over 30 days was enough; on a quiet day the whole day is one slot, and a short last page left 2026-11-01's Codex pool with 2 of the 18 repositories that the Codex app's 53 PRs of that day came from (19 with the body search). One PR per repository is kept as a candidate. The candidates are shuffled with the same seed and examined in that order until 5 are kept or 60 have been examined; a candidate that turns out to be another agent's PR does not count toward the 60.
 
 A PR is kept when its diff adds or changes a file that vitest, jest or pytest collects by default, in a repository whose configuration at the PR base names that runner. Its head commit's Actions jobs are then read, at most 40 logs, and each changed test file is looked for on runner result lines and execution lines. The classes and their definitions are the pilot's: all ran, some ran, none ran, ran with the rest unknown, quiet log, no test job found, logs unavailable.
 
@@ -43,9 +43,9 @@ A PR is kept when its diff adds or changes a file that vitest, jest or pytest co
 
 Five kept PRs per agent per day, so at most 30 a day. The size is set by the token, not by the runner.
 
-Measured over the 36 days archived from 2026-11-01 to 2026-12-06: a day made 398 to 679 core API calls (median 535) and 9 to 34 search calls, and a kept PR cost about 22 core calls once the draws, diffs, runs, jobs and logs behind it are counted. GitHub documents the Actions `GITHUB_TOKEN` at 1,000 core requests an hour per repository; `rate_limit` reported 5,000 here, but the daily run stays under the documented 1,000 so it never has to wait for the hour to turn over. Ten a day per agent would need about 1,100 to 1,400 calls. Search is paced at one call every 2.2 seconds, under its 30 a minute. On the runner a day took 188 to 492 seconds (median 294), inside the ten minutes the job is meant to take.
+Measured over the 36 days archived from 2026-11-01 to 2026-12-06: a day made 398 to 679 core API calls (median 535) and 9 to 34 search calls, and a kept PR cost about 22 core calls once the draws, diffs, runs, jobs and logs behind it are counted. GitHub documents the Actions `GITHUB_TOKEN` at 1,000 core requests an hour per repository; `rate_limit` reported 5,000 here, but the daily run stays under the documented 1,000 so it never has to wait for the hour to turn over. A run that also fills a missing day makes about twice as many, and starts that day only when `rate_limit` reports at least 800 core calls left. Ten a day per agent would need about 1,100 to 1,400 calls. Search is paced at one call every 2.2 seconds, under its 30 a minute. On the runner a day took 188 to 492 seconds (median 294), inside the ten minutes the job is meant to take.
 
-Five a day gives about 150 PRs per agent per month, which puts a monthly share near one half within about 8 points (95%), and about 750 overall, within about 4 points. Jules is the exception: from 2026-11-13 its public merged PRs fell to between 0 and 25 a day, so most days it has fewer than five candidates that change a test file.
+Five a day gives at most 150 PRs per agent per month, but not 150 independent ones: the sample takes one PR per repository per agent per day, so a busy repository comes back on other days (in November 2026 one repository gave Codex 28 of its 117). The monthly report therefore counts twice. Its headline count keeps one PR per repository per agent for the month: of an agent's PRs from one repository, the one whose sha-1 of seed, month, agent, repository and PR number (`20261207:2026-11:codex:owner/name#12`) is lowest stands for the repository, whatever its class. Below that it keeps every PR measured. Every share carries a 95% interval with repositories as clusters (ratio estimator, linearized variance with G/(G-1) over G repositories, normal approximation). In November 2026 the headline all-ran share was 47.2% ±4.1 over 583 PRs, and over all 760 measured 49.9% ±5.5, where a simple random sample of 760 would claim ±3.6; per agent the headline intervals run from ±8.0 (Claude Code, 150 PRs) to ±15.2 (Jules, 42). Jules is the exception: from 2026-11-13 its public merged PRs fell to between 0 and 25 a day, so most days it has fewer than five candidates that change a test file.
 
 ## What is kept from a log
 
@@ -54,15 +54,19 @@ Not whole logs. For each job log a PR's decision read, `lines.jsonl.gz` keeps:
 - the lines of the first match of each runner signature that matched (`RUN v3.2.4`, `Test Suites:`, `test session starts`, a pytest summary, `Running 12 tests using 2 workers`, `Ran 75 tests in 2.5s`);
 - the first line showing that the job prints passing JS test files by name, and the first line for each Python directory it printed;
 - every line that names a changed test file under any of its path variants, and the pytest progress rows that follow such a line;
+- from 2026-12-07 on, every step command line (`##[group]Run <command>`) of each job log read, so a PR classed "no test job", which keeps no other line, can be judged again if a later rule learns another runner (`node --test`, bun, mocha) after GitHub has deleted the log. Days archived before 2026-12-07 keep only the lines above. Replaying with these lines the 13 days whose API answers and logs the backfill had cached locally gave the same `prs.jsonl` and `candidates.jsonl` byte for byte, and a day's `lines.jsonl.gz` grew by about 10 KB;
 - the number of each line, so runs of lines that were not adjacent stay apart when the log is rebuilt.
 
-`node green.mjs --recompute` rebuilds each job from those lines alone and runs the same functions that read the full log. It must give the stored class, file status, evidence line and test jobs for every PR. The daily run recomputes the new day before it commits, and `--self-test` recomputes the whole archive. Replaying the pilot's 147 PRs from the pilot's cache through this code gave the pilot's class, file status and evidence for all 147, and the kept lines alone gave them back too (1,301 lines in all).
+The kept lines are other people's log text and stay as they were, en and em dashes included (32 in test names on four days up to 2026-12-06). The text this repository writes, the evidence lines in `prs.jsonl` and the reports, has none, and `report.mjs` fails if it finds one.
+
+`node green.mjs --recompute` rebuilds each job from those lines alone and runs the same functions that read the full log. It must give the stored class, file status, evidence line, test jobs and `merged_red` for every PR, and each agent's rows in `prs.jsonl` must number what `day.json` says it kept. The daily run recomputes a new day before it writes its `day.json`, and `--self-test` recomputes the whole archive. Replaying the pilot's 147 PRs from the pilot's cache through this code gave the pilot's class, file status and evidence for all 147, and the kept lines alone gave them back too (1,301 lines in all).
 
 ## Running
 
 ```
 node green.mjs --self-test                       # rule cases, then the whole archive recomputed
-node green.mjs --day 2026-12-06 --cache-dir <dir> # one day; needs an authenticated gh
+node green.mjs --cache-dir <dir>                 # yesterday, then one missing day of the last 14; needs an authenticated gh
+node green.mjs --day 2026-12-06 --cache-dir <dir> # one day
 node green.mjs --recompute 2026-11               # a year, a month or a day
 node report.mjs --month 2026-11                  # writes reports/2026-11.md
 ```
@@ -73,9 +77,9 @@ On a token shared with other work, `--max-per-hour 2700 --search-gap-ms 3000` pa
 
 - Toward other repositories this only reads: every call is `gh api -X GET`, and nothing is cloned or run.
 - Commits are authored `efaimo ai <hello@efaimo.ai>`.
-- A day where nothing is kept is a failure and is not written, so the next run tries it again.
+- A day where nothing is kept, or whose rows do not recompute from its kept lines, is a failure and is not written. A run without `--day` archives yesterday, then the oldest day of the last 14 that has no `day.json`: one such day a run, when `rate_limit` reports at least 800 core calls left and 30 minutes of the run's 45 remain, so a failed or skipped run is made up within days. A day missing for longer fails the run, and GitHub mails the failure. The commit step runs after a failed archive step too, so a day already archived in that run is kept.
 - Changing a classification rule makes `--recompute` disagree with days archived under the old rule. That is intended: rebuild those days' rows from their kept lines in the same commit, or keep the old rule.
 
 ## Known limits
 
-The pilot's limits carry over (`README.md` of the pilot, "로그 대조가 틀리는 경우" and "표본의 한계"): quiet reporters, default naming rules only, the head commit only, Actions only, and the search API's 1,000-result window that leans toward late-created PRs in a busy slot. Two are new with a daily sample. A repository can appear on several days of a month, once per day per agent. Days archived well after the merge (the November backfill) can find logs that a repository with a short retention period has already deleted; those PRs are counted as logs unavailable.
+The pilot's limits carry over (`README.md` of the pilot, "로그 대조가 틀리는 경우" and "표본의 한계"): quiet reporters, default naming rules only, the head commit only, Actions only, and the search API's 1,000-result window that leans toward late-created PRs in a busy slot. Two are new with a daily sample. A repository can appear on several days of a month, once per day per agent; the report's headline count keeps one PR of it per agent ("Sample size"). Days archived well after the merge (the November backfill) can find logs that a repository with a short retention period has already deleted; those PRs are counted as logs unavailable.
