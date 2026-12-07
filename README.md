@@ -41,7 +41,11 @@ A PR is kept when its diff adds or changes a file that vitest, jest or pytest co
 
 ## Sample size
 
-Five kept PRs per agent per day (FILL).
+Five kept PRs per agent per day, so at most 30 a day. The size is set by the token, not by the runner.
+
+Measured over the 36 days archived from 2026-11-01 to 2026-12-06: a day made 398 to 679 core API calls (median 535) and 9 to 34 search calls, and a kept PR cost about 22 core calls once the draws, diffs, runs, jobs and logs behind it are counted. GitHub documents the Actions `GITHUB_TOKEN` at 1,000 core requests an hour per repository; `rate_limit` reported 5,000 here, but the daily run stays under the documented 1,000 so it never has to wait for the hour to turn over. Ten a day per agent would need about 1,100 to 1,400 calls. Search is paced at one call every 2.2 seconds, under its 30 a minute. On the runner a day took 188 to 492 seconds (median 294), inside the ten minutes the job is meant to take.
+
+Five a day gives about 150 PRs per agent per month, which puts a monthly share near one half within about 8 points (95%), and about 750 overall, within about 4 points. Jules is the exception: from 2026-11-13 its public merged PRs fell to between 0 and 25 a day, so most days it has fewer than five candidates that change a test file.
 
 ## What is kept from a log
 

@@ -36,6 +36,8 @@ const gone = meta.filter((d) => d.logs.all_gone).map((d) => d.day.slice(8));
 const n = (c) => rows.filter((k) => k.class === c).length;
 const decided = n('all ran') + n('some ran') + n('none ran');
 const perDay = meta[0]?.sample.per_agent;
+// one repository can be drawn on many days: say how much of each agent's month the largest one is
+const most = (ks) => { const c = {}; for (const k of ks) c[k.repo] = (c[k.repo] || 0) + 1; return Math.max(0, ...Object.values(c)); };
 
 const L = [
   `# Green Index, ${month}`,
@@ -55,6 +57,7 @@ const L = [
   `- No trace of the changed tests in the head commit's CI (none ran plus no test job): ${n('none ran') + n('no test job found')} of ${rows.length} (${pct(n('none ran') + n('no test job found'), rows.length)}).`,
   `- Undecided, by reason: ${UNDECIDED.map((c) => `${c} ${n(c)}`).join(', ')}.`,
   `- Merged with a failing test job: ${rows.filter((k) => k.merged_red).length} of ${rows.length} (${pct(rows.filter((k) => k.merged_red).length, rows.length)}).`,
+  `- Repositories: ${new Set(rows.map((k) => k.repo)).size} for ${rows.length} PRs. The sample takes one PR per repository per agent per day, so a busy repository can recur across days. Most PRs from one repository: ${AGENTS.map(([id, name]) => { const ks = rows.filter((k) => k.agent === id); return `${name} ${most(ks)} of ${ks.length}`; }).join(', ')}.`,
   '',
   '## Definitions',
   '',
