@@ -53,4 +53,5 @@ jobs:
           git add data
           if git diff --cached --quiet; then echo "nothing new to commit"; exit 0; fi
           git commit -q -m "data: $(tail -1 "$RUNNER_TEMP/out.txt")"
-          git pull -q --rebase && git push -q
+          # a local backfill or another run may push in between: rebase and try again
+          for i in 1 2 3 4 5; do git pull -q --rebase && git push -q && exit 0; sleep $((i * 5)); done; exit 1
