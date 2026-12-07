@@ -1,0 +1,51 @@
+# Archives the agent PRs merged on one UTC day (yesterday by default) under data/YYYY/MM/DD/.
+# Reads other repositories through the GitHub API only (GET); nothing is cloned or run.
+# A day that is already archived is skipped, so a rerun is safe.
+name: daily
+
+on:
+  schedule:
+    - cron: '17 3 * * *'   # 03:17 UTC: yesterday's PRs, after their head-commit CI has finished
+  workflow_dispatch:
+    inputs:
+      day:
+        description: UTC day to archive (YYYY-MM-DD); empty means yesterday
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: archive
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Self-test (rule cases, then every archived day recomputed from its kept lines)
+        run: node --version && node green.mjs --self-test
+
+      - name: Archive one day
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DAY: ${{ inputs.day }}
+        run: node green.mjs --day "$DAY" --cache-dir "$RUNNER_TEMP/cache" | tee "$RUNNER_TEMP/out.txt"
+
+      - name: Commit
+        run: |
+          git config user.name "efaimo ai"
+          git config user.email hello@efaimo.ai
+          git add data
+          if git diff --cached --quiet; then echo "nothing new to commit"; exit 0; fi
+          git commit -q -m "data: $(tail -1 "$RUNNER_TEMP/out.txt")"
+          git pull -q --rebase && git push -q

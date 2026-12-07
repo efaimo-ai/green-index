@@ -1,0 +1,49 @@
+# Builds reports/YYYY-MM.md for the previous month on the 2nd, after the daily run of the 1st has archived the
+# month's last day. Recomputes the month's classes from the kept log lines first.
+name: monthly
+
+on:
+  schedule:
+    - cron: '41 6 2 * *'
+  workflow_dispatch:
+    inputs:
+      month:
+        description: Month to report (YYYY-MM); empty means last month
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: archive
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Recompute the month, then report it
+        env:
+          MONTH: ${{ inputs.month }}
+        run: |
+          MONTH="${MONTH:-$(date -u -d "$(date -u +%Y-%m-01) -1 month" +%Y-%m)}"
+          echo "MONTH=$MONTH" >> "$GITHUB_ENV"
+          node green.mjs --recompute "$MONTH" && node report.mjs --month "$MONTH"
+
+      - name: Commit
+        run: |
+          git config user.name "efaimo ai"
+          git config user.email hello@efaimo.ai
+          git add reports
+          if git diff --cached --quiet; then echo "report unchanged"; exit 0; fi
+          git commit -q -m "report: $MONTH"
+          git pull -q --rebase && git push -q

@@ -1,0 +1,672 @@
+#!/usr/bin/env node
+// Green Index daily archive. Ported from the 2026-12-07 pilot (efaimo workspace,
+// records/research-2026-12-07-green-index/index.mjs): same six agents, same attribution, same rules for "ran".
+// Question: when an agent's merged PR adds or changes test files, do those paths appear in the CI logs of the PR's
+// head commit? Read-only toward every other repository: each GitHub call is `gh api -X GET`; nothing is cloned or run.
+//
+//   node green.mjs [--day YYYY-MM-DD] [--cache-dir <dir>]   archive one UTC day (default: yesterday) to data/YYYY/MM/DD/
+//        [--max-per-hour N] [--search-gap-ms N] [--minutes N] pacing for a shared token; a deadline for the sampling
+//   node green.mjs --recompute [YYYY | YYYY-MM | YYYY-MM-DD]   recompute every stored class from the stored log lines
+//   node green.mjs --self-test                                 offline rule cases, then --recompute over the archive
+//
+// Needs Node 20+ and an authenticated `gh` (GH_TOKEN in Actions): GitHub serves job logs only to an authenticated caller.
+// GitHub deletes Actions logs after 90 days by default, so the day's files keep, per sampled PR, every log line the
+// classification read (lines.jsonl.gz), and --recompute proves the class follows from those lines alone.
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import zlib from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const DATA = path.join(HERE, 'data');
+const SEED = 20261207;   // the pilot's seed; mixed with the agent and the day
+const PER_AGENT = 5;     // kept PRs per agent per day: see README "Sample size"
+const MAX_EXAMINE = 60;  // candidates examined per agent per day at most (another agent's PR does not count)
+const POOL = 120;        // candidate repositories drawn per agent before shuffling
+const MAX_SLOTS = 6;     // search slots read per query at most
+const MAX_LOGS = 40;     // job logs read per PR at most
+const AGENTS = [
+  { id: 'copilot', queries: ['author:app/copilot-swe-agent'], is: (it) => it.user?.login === 'Copilot' },
+  { id: 'devin', queries: ['author:app/devin-ai-integration'], is: (it) => it.user?.login === 'devin-ai-integration[bot]' },
+  { id: 'jules', queries: ['author:app/google-labs-jules'], is: (it) => it.user?.login === 'google-labs-jules[bot]' },
+  { id: 'cursor', queries: ['author:app/cursor', '"cursor.com/background-agent" in:body'],
+    is: (it) => it.user?.login === 'cursor[bot]' || /cursor\.com\/background-agent/.test(it.body || '') },
+  { id: 'codex', queries: ['label:codex', '"https://chatgpt.com/codex/tasks" in:body'],
+    is: (it) => it.app === 'chatgpt-codex-connector' || /chatgpt\.com\/codex\/tasks\//.test(it.body || '') },
+  { id: 'claude-code', queries: ['"Generated with Claude Code" in:body'], is: (it) => (it.body || '').includes('Generated with [Claude Code]') },
+];
+// Who made a PR is decided from its author or the app that opened it first. A body marker counts only for an agent
+// with no bot identity (Claude Code the CLI opens PRs as the person), so a PR that merely mentions an agent's link
+// is not that agent's (an earlier rule counted three PRs that only described Codex task links).
+const BOT = { Copilot: 'copilot', 'devin-ai-integration[bot]': 'devin', 'google-labs-jules[bot]': 'jules', 'cursor[bot]': 'cursor', 'claude[bot]': 'claude-code' };
+const APP = { 'copilot-swe-agent': 'copilot', 'devin-ai-integration': 'devin', 'google-labs-jules': 'jules', cursor: 'cursor', 'chatgpt-codex-connector': 'codex', claude: 'claude-code' };
+// The CLI's footer is a line of its own with the link; a phrase quoted in prose is not. Not "the last line": review
+// bots (CodeRabbit, cubic, Cursor) append summaries after it (3 of 132 candidates), and 1 of 132 had no emoji.
+const CLAUDE_FOOTER = (body) => /^\s*(🤖\s*)?Generated with \[Claude Code\]\(https:\/\/claude\.(ai|com)\/[\w-]*code\)\s*$/m.test(body || '');
+const identify = ({ login, app, body }) => BOT[login] || APP[app] || (CLAUDE_FOOTER(body) ? 'claude-code' : null);
+// Outside checks count as CI only from apps that run builds and tests; a secret scanner or preview bot is not CI.
+const outsideChecks = (checks) => ({
+  external: checks.filter((k) => TEST_CI_APP.test(k.app || '')),
+  otherChecks: [...new Set(checks.filter((k) => k.app !== 'github-actions' && !TEST_CI_APP.test(k.app || '')).map((k) => k.app))],
+});
+const TEST_CI_APP = /^(circleci|circleci-checks|travis-ci|buildkite|jenkins|azure-pipelines|appveyor|semaphoreci|drone|cirrus-ci|gitlab|teamcity|bitrise|codemagic|codefresh|google-cloud-build|aws-codebuild|bitbucket-pipelines)$/;
+
+const args = process.argv.slice(2);
+const arg = (k, d) => { const i = args.indexOf(k); return i >= 0 && args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : d; };
+
+// ---------- default naming rules of each runner ----------
+const VITEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/;                       // vitest include default
+const JEST_FILE = /(\.(test|spec)\.[jt]sx?$)|((^|\/)__tests__\/.+\.[jt]sx?$)/; // jest testMatch default
+const PYTEST_FILE = /(^|\/)(test_[^/]*|[^/]*_test)\.py$/;                  // pytest python_files default
+const INVOKED = {
+  vitest: [/(^|\s)RUN\s+v\d+\.\d+\.\d+/m, /Test Files\s+\d+\s+(passed|failed)/],
+  jest: [/^\s*Test Suites:\s+\d+/m, /^\s*(PASS|FAIL)\s+\S+\.(test|spec)\.[jt]sx?/m],
+  // `pytest -q` drops the session header but keeps the summary line ("532 passed in 23.55s")
+  pytest: [/=+ test session starts =+/, /^[=\s]*\d+ (passed|failed|errors?)\b[^\n]* in [\d.]+s\b/m, /^[=\s]*no tests ran in [\d.]+s/m],
+  // a changed file that ran under Playwright or unittest in another job did run
+  playwright: [/Running \d+ tests? using \d+ workers?/],
+  unittest: [/^Ran \d+ tests? in [\d.]+s/m],
+};
+const PY_RUNNERS = ['pytest', 'unittest'];
+const UNITTEST_LINE = / \.\.\. (ok|FAIL|ERROR|skipped|expected failure|unexpected success)\b|^(FAIL|ERROR): /;
+const RESULT_LINE = /(✓|✘|✗|×|❯|↓|√|›|\bPASS\b|\bFAIL\b|::|PASSED|FAILED|ERROR|SKIPPED|\[\s*\d+%\]|\(\d+ tests?\)| \.\.\. (ok|skipped|expected failure))/;
+
+// ---------- seeded random ----------
+function mulberry32(a) {
+  return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+const strSeed = (s) => [...s].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) | 0, SEED);
+function shuffle(arr, rnd) { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; } return arr; }
+
+// ---------- gh api with cache, pacing and back-off ----------
+const run = promisify(execFile);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const MAX_PER_HOUR = Number(arg('--max-per-hour', 0));     // 0: no pacing beyond the rate-limit watch
+const SEARCH_GAP = Number(arg('--search-gap-ms', 2200));   // the search API allows 30 a minute
+let CACHE = null; const calls = { core: 0, search: 0 }; let lastSearch = 0, lastCore = 0;
+let searchLock = Promise.resolve(), coreLock = Promise.resolve();
+const key = (s) => crypto.createHash('sha1').update(s).digest('hex');
+
+async function pace(url) {
+  const isSearch = url.startsWith('search/');
+  const gap = isSearch ? SEARCH_GAP : MAX_PER_HOUR ? 3600e3 / MAX_PER_HOUR : 0;
+  if (!gap) return;
+  const mine = (isSearch ? searchLock : coreLock).then(async () => {
+    const w = (isSearch ? lastSearch : lastCore) + gap - Date.now(); if (w > 0) await sleep(w);
+    if (isSearch) lastSearch = Date.now(); else lastCore = Date.now();
+  });
+  if (isSearch) searchLock = mine; else coreLock = mine;
+  await mine;
+}
+async function ghRaw(url, extra = []) {
+  for (let attempt = 0; ; attempt++) {
+    await pace(url);
+    const kind = url.startsWith('search/') ? 'search' : 'core';
+    calls[kind]++;
+    if (kind === 'core' && calls.core % 150 === 0) await watchRate();
+    try {
+      const { stdout } = await run('gh', ['api', '-X', 'GET', ...extra, url], { encoding: 'buffer', maxBuffer: 512 * 1024 * 1024, windowsHide: true });
+      return { status: 200, body: stdout };
+    } catch (e) {
+      const err = String(e.stderr || e.message);
+      const m = err.match(/HTTP (\d{3})/); const status = m ? +m[1] : 0;
+      if ((status === 403 && /rate limit/i.test(err)) || status === 429) { await sleep(60_000 * (attempt + 1)); if (attempt < 6) continue; }
+      if ((status >= 500 || status === 0) && attempt < 3) { await sleep(5_000); continue; }
+      return { status: status || -1, body: null };
+    }
+  }
+}
+async function watchRate() {
+  const r = await run('gh', ['api', '-X', 'GET', 'rate_limit'], { windowsHide: true }).catch(() => null);
+  if (!r) return;
+  const core = JSON.parse(r.stdout).resources.core;
+  if (core.remaining < 200) { const wait = core.reset * 1000 - Date.now() + 5000; log(`rate: ${core.remaining} left, waiting ${Math.round(wait / 1000)}s`); await sleep(Math.max(wait, 0)); }
+}
+// JSON GET; `keep` trims what is cached (large trees).
+async function api(url, keep = (x) => x) {
+  const f = path.join(CACHE, 'api', key(url) + '.json');
+  if (fs.existsSync(f)) return JSON.parse(fs.readFileSync(f, 'utf8'));
+  const r = await ghRaw(url);
+  const out = { status: r.status, body: r.body ? keep(JSON.parse(r.body.toString('utf8'))) : null };
+  fs.writeFileSync(f, JSON.stringify(out));
+  return out;
+}
+// Job log as text; cached gzipped. Returns { status, text }.
+async function jobLog(o, r, id) {
+  const base = path.join(CACHE, 'logs', `${o}__${r}__${id}`);
+  if (fs.existsSync(base + '.gz')) return { status: 200, text: zlib.gunzipSync(fs.readFileSync(base + '.gz')).toString('utf8') };
+  if (fs.existsSync(base + '.status')) return { status: +fs.readFileSync(base + '.status', 'utf8'), text: null };
+  // logs carry ANSI colour codes; gh refuses to print them without this flag (they only go to a buffer here)
+  const res = await ghRaw(`repos/${o}/${r}/actions/jobs/${id}/logs`, ['--allow-escape-sequences']);
+  if (res.status !== 200) { if (res.status > 0) fs.writeFileSync(base + '.status', String(res.status)); return { status: res.status, text: null }; }
+  fs.writeFileSync(base + '.gz', zlib.gzipSync(res.body));
+  return { status: 200, text: res.body.toString('utf8') };
+}
+const log = (...m) => console.error(new Date().toISOString().slice(11, 19), ...m);
+
+// ---------- sampling frame: one UTC day ----------
+let DAY = null, WINDOW = null;
+const searchUrl = (q, page, per = 100) => `search/issues?q=${encodeURIComponent(q)}&sort=created&order=desc&per_page=${per}&page=${page}`;
+const slim = (j) => ({ total_count: j.total_count, items: (j.items || []).map((it) => ({ number: it.number, repository_url: it.repository_url, user: { login: it.user?.login }, app: it.performed_via_github_app?.slug, body: it.body || '', merged_at: it.pull_request?.merged_at, html_url: it.html_url })) });
+async function search(q, page, per) {
+  const res = await api(searchUrl(q, page, per), slim);
+  if (res.status !== 200) throw new Error(`search http ${res.status}: ${q}`); // a failed search would look like a quiet day
+  return res.body;
+}
+// Slots split the day so each holds about 800 results (the search API returns 1,000 at most per query). Their length
+// divides 24, so the slots cover the whole day.
+const slotHoursFor = (total) => [24, 12, 8, 6, 4, 3, 2, 1].find((h) => h <= Math.floor((24 * 800) / Math.max(total, 1))) || 1;
+
+async function drawPool(agent) {
+  const rnd = mulberry32(strSeed(`${agent.id}:${DAY}`));
+  const byRepo = new Map(); const frame = []; const totals = {};
+  for (const [qi, q] of agent.queries.entries()) {
+    const sq0 = `is:pr is:merged is:public merged:${WINDOW[0]}..${WINDOW[1]} ${q}`;
+    const total = (await search(sq0, 1, 1)).total_count || 0;
+    totals[q] = total;
+    if (!total) continue;
+    const slotHours = slotHoursFor(total);
+    const order = shuffle([...Array(24 / slotHours).keys()], rnd);
+    let used = 0;
+    for (const s of order) {
+      if (byRepo.size >= POOL * ((qi + 1) / agent.queries.length) || used >= MAX_SLOTS) break;
+      used++;
+      const from = new Date(Date.parse(WINDOW[0]) + s * slotHours * 3600e3);
+      const to = new Date(from.getTime() + slotHours * 3600e3 - 1000);
+      const sq = `is:pr is:merged is:public merged:${from.toISOString().slice(0, 19)}Z..${to.toISOString().slice(0, 19)}Z ${q}`;
+      const p1 = await search(sq, 1);
+      const pages = Math.min(10, Math.ceil(p1.total_count / 100));
+      const pick = pages > 1 ? 1 + Math.floor(rnd() * pages) : 1;
+      const pg = pick === 1 ? p1 : await search(sq, pick);
+      frame.push({ query: q, slot: `${from.toISOString()}/${slotHours}h`, total: p1.total_count, page: pick, items: pg.items.length });
+      for (const it of pg.items) {
+        if (!agent.is(it)) continue;
+        if (!(it.merged_at >= WINDOW[0] && it.merged_at <= WINDOW[1])) continue;
+        const repo = it.repository_url.split('/').slice(-2).join('/');
+        if (!byRepo.has(repo)) byRepo.set(repo, { repo, number: it.number, login: it.user?.login });
+      }
+    }
+  }
+  const pool = [...byRepo.values()].sort((a, b) => (a.repo + a.number).localeCompare(b.repo + b.number));
+  return { pool: shuffle(pool, rnd), frame, totals };
+}
+
+// ---------- runner at the PR base ----------
+const CFG = /(^|\/)(package\.json|pyproject\.toml|setup\.cfg|pytest\.ini|tox\.ini|(vitest|jest)\.(config|workspace)\.[cm]?[jt]s|vitest\.workspace\.json)$/;
+async function fileText(o, r, p, ref) {
+  const res = await api(`repos/${o}/${r}/contents/${p.split('/').map(encodeURIComponent).join('/')}?ref=${ref}`, (j) => ({ content: j.content || '', size: j.size }));
+  return res.status === 200 ? Buffer.from(res.body.content, 'base64').toString('utf8') : null;
+}
+function ancestors(p) { const parts = p.split('/'); const out = []; for (let i = parts.length - 1; i >= 0; i--) out.push(parts.slice(0, i).join('/')); return out; } // deepest first, '' = root
+const inDir = (d, name) => (d ? `${d}/${name}` : name);
+
+async function jsRunner(o, r, ref, cfgs, file) {
+  for (const d of ancestors(file)) {
+    const names = cfgs.filter((c) => path.posix.dirname(c) === (d || '.'));
+    const has = (re) => names.some((n) => re.test(path.posix.basename(n)));
+    let v = has(/^vitest\./), j = has(/^jest\./), testScript = '';
+    if (names.includes(inDir(d, 'package.json'))) {
+      const t = await fileText(o, r, inDir(d, 'package.json'), ref);
+      try {
+        const pj = JSON.parse(t); const deps = { ...pj.dependencies, ...pj.devDependencies };
+        const scripts = Object.values(pj.scripts || {}).join(' ');
+        testScript = String(pj.scripts?.test || '');
+        v ||= 'vitest' in deps || /\bvitest\b/.test(scripts);
+        j ||= 'jest' in deps || /\bjest\b/.test(scripts) || 'jest' in pj;
+      } catch { /* unreadable package.json: keep looking upward */ }
+    }
+    if (v && j) return /\bjest\b/.test(testScript) && !/\bvitest\b/.test(testScript) ? { runner: 'jest', at: d || '.' } : { runner: 'vitest', at: d || '.' };
+    if (v) return { runner: 'vitest', at: d || '.' };
+    if (j) return { runner: 'jest', at: d || '.' };
+  }
+  return null;
+}
+async function pyRunner(o, r, ref, cfgs, file) {
+  let read = 0;
+  for (const d of ancestors(file)) {
+    for (const [name, re] of [['pytest.ini', null], ['pyproject.toml', /pytest/], ['setup.cfg', /\[tool:pytest\]/], ['tox.ini', /\[pytest\]/]]) {
+      if (!cfgs.includes(inDir(d, name))) continue;
+      if (!re) return { runner: 'pytest', at: d || '.' };
+      if (read++ >= 4) return null;
+      const t = await fileText(o, r, inDir(d, name), ref);
+      if (t && re.test(t)) return { runner: 'pytest', at: d || '.' };
+    }
+  }
+  return null;
+}
+
+// ---------- log matching ----------
+// `used`, when given, collects the numbers of the lines a decision read; those lines are what the archive keeps.
+function cleanLog(t) {
+  return t.replace(/^﻿/, '').replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z ?/gm, '').replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').replace(/\\/g, '/');
+}
+function variants(p) {
+  const parts = p.split('/'); const v = [];
+  for (let i = 0; i < parts.length - 1; i++) v.push({ s: parts.slice(i).join('/'), tier: i === 0 ? 'full' : 'suffix' });
+  v.push({ s: parts.at(-1), tier: parts.length === 1 ? 'full' : 'base' }); // a file at the repo root: its name is its full path
+  // unittest -v names a test by its dotted module (`test_y (tests.test_x.T.test_y) ... ok`); same tiers, unittest lines only
+  if (p.endsWith('.py')) for (const x of [...v]) v.push({ s: x.s.slice(0, -3).replace(/\//g, '.'), tier: x.tier, dotted: true });
+  return v;
+}
+// A result line that reports the file's tests as skipped only. Skipped tests did not run.
+const PROGRESS_ROW = /^\s*[.sFExX]+\s*(\[\s*\d+%\])?\s*$/;
+function skipOnly(line, s, lines = [], i = -1) {
+  const rest = line.slice(line.indexOf(s) + s.length);
+  if (/↓/.test(line) || /\((\d+) tests? \| \1 skipped\)/.test(line)) return true;           // vitest
+  // pytest progress, all `s`, unless the file's row wraps onto following rows that hold another outcome
+  if (/^\s+s+\s*(\[\s*\d+%\])?\s*$/.test(rest)) {
+    for (let k = i + 1; k > 0 && k < lines.length && PROGRESS_ROW.test(lines[k]); k++) if (/[.FExX]/.test(lines[k].replace(/\[\s*\d+%\]/, ''))) return false;
+    return true;
+  }
+  if (/\bSKIPPED\b/.test(line) && !/\b(PASSED|FAILED|ERROR|XFAIL|XPASS)\b/.test(line)) return true; // pytest -v
+  if (/ \.\.\. skipped\b/.test(line)) return true;                                             // unittest -v
+  return /^\s*-\s+\d+\s/.test(line);                                                           // playwright list
+}
+function hit(line, s) {
+  for (let i = line.indexOf(s); i >= 0; i = line.indexOf(s, i + 1)) {
+    const before = i ? line[i - 1] : ' '; const after = line[i + s.length] || ' ';
+    if (!/[A-Za-z0-9_.-]/.test(before) && !/[A-Za-z0-9_]/.test(after)) return true;
+  }
+  return false;
+}
+// A line that shows the file executed without being a runner result line: a coverage row for the test file,
+// a stack frame inside it, a task runner saying it is executing it. Anything else (a build copying the file,
+// a changed-files list) is kind `other` and does not count.
+const EXEC_LINE = /\b\d+(\.\d+)?%\s*$|\bat .*:\d+:\d+\)?\s*$|File ".*", line \d+|\bexecuting\b/;
+// pytest --durations rows (`1.95s call  tests/x.py::t`) time a phase, a test skipped inside its body included: not a result.
+const DURATION_LINE = /^\s*[\d.]+s (call|setup|teardown)\s/;
+const DASHES = new RegExp(`[${String.fromCodePoint(0x2013, 0x2014)}]`, 'g');
+// A bare pytest node id on its own line heads a warnings-summary entry; a skipped test can raise a warning too.
+const NODEID_ONLY = /^\s*\S+\.py::\S+\s*$/;
+// Every variant is tried, so a dotted unittest result is not hidden by a build line that named the file first.
+// A counted result returns at once; otherwise the strongest find wins: skipped, then execution, then other, then name only.
+function findPath(lines, p, used) {
+  let best = null, bestScore = 0;
+  const keep = (m, score) => { if (score > bestScore) { best = m; bestScore = score; } };
+  for (const { s, tier, dotted } of variants(p)) {
+    const base = tier === 'base';
+    for (const [i, line] of lines.entries()) {
+      if (line.length > 2000 || !line.includes(s) || !hit(line, s)) continue;
+      if (used) { used.add(i); for (let k = i + 1; k < lines.length && PROGRESS_ROW.test(lines[k]); k++) used.add(k); } // skipOnly reads on
+      if (dotted && !UNITTEST_LINE.test(line)) continue;
+      const l = line.trim().slice(0, 160).replace(DASHES, '-'); // house style: no en or em dash in stored text, test names included
+      if (RESULT_LINE.test(line) && !DURATION_LINE.test(line) && !NODEID_ONLY.test(line)) {
+        if (skipOnly(line, s, lines, i)) keep({ tier, kind: 'result', skipped: true, line: l }, base ? 1 : 4);
+        else if (base) keep({ tier, kind: 'result', line: l }, 1);
+        else return { tier, kind: 'result', line: l };
+      } else if (EXEC_LINE.test(line)) keep({ tier, kind: 'exec', line: l }, base ? 1 : 3);
+      else keep({ tier, kind: 'other', line: l }, base ? 1 : 2);
+    }
+  }
+  return best;
+}
+const counts = (m) => m && m.tier !== 'base' && m.kind !== 'other' && !m.skipped;
+// Does this log print passing test files by name? Failure summaries alone (`pytest -q` prints only FAILED lines) do not count.
+// For pytest we keep the directories it printed: `-q` steps and `-v` steps can share one job.
+const PY_LISTED = /[\w./-]*(test_\w*|\w+_test)\.py\b.*(\[\s*\d+%\]|\bPASSED\b)|\bPASSED\b.*(test_\w*|\w+_test)\.py\b/;
+const PY_PATH = /([\w./-]*(?:test_\w*|\w+_test)\.py)\b/;
+const JS_LISTED = /(✓|❯|↓|√)\s.*\.(test|spec)\.[cm]?[jt]sx?\b|^\s*PASS\s+\S*(\.(test|spec)\.|__tests__\/)/;
+const UNITTEST_OK = /\(([\w.]+)\) \.\.\. ok\b/;
+// The answer depends only on the first JS line and the first line of each directory, so only those are kept.
+function listsFiles(lines, used) {
+  const pyDirs = new Set(); let js = false;
+  for (const [i, l] of lines.entries()) {
+    if (l.length >= 2000) continue;
+    const before = pyDirs.size;
+    if (PY_LISTED.test(l)) pyDirs.add(path.posix.dirname(l.match(PY_PATH)[1]).replace(/^\.\/?|^\.$/, ''));
+    const u = l.match(UNITTEST_OK); // module is the dotted part before the first CamelCase class name
+    if (u) { const mod = u[1].split('.'); const k = mod.findIndex((x) => /^[A-Z]/.test(x)); pyDirs.add(mod.slice(0, Math.max(k, 1) - 1).join('/')); }
+    if (!js && JS_LISTED.test(l)) { js = true; used?.add(i); }
+    if (pyDirs.size > before) used?.add(i);
+  }
+  return { js, py: pyDirs.size > 0, pyDirs: [...pyDirs] };
+}
+const sameDir = (a, b) => a === b || (b && a.endsWith('/' + b)) || (a && b.endsWith('/' + a));
+const rank = (m) => (counts(m) ? 3 : m?.skipped && m.tier !== 'base' ? 2 : m ? 1 : 0);
+// Lines of the first match of a regex, so the same regex matches the kept lines again.
+function markMatch(text, re, used) {
+  const m = text.match(re); if (!m) return;
+  const line = (at) => text.slice(0, at).split('\n').length - 1;
+  for (let i = line(m.index); i <= line(m.index + m[0].length); i++) used.add(i);
+}
+
+// One job's log against the changed test files, in the order the pilot read it. The live run and --recompute both
+// call this, so the kept lines are judged by the same code that judged the whole log.
+function readJob(j, lines, tests, match, used) {
+  const text = lines.join('\n');
+  // any runner counts: a repo whose config says jest can run vitest in CI, and the path is what we look for
+  const seen = Object.keys(INVOKED).filter((k) => INVOKED[k].some((re) => re.test(text)));
+  if (used) for (const k of seen) markMatch(text, INVOKED[k].find((re) => re.test(text)), used);
+  if (!seen.length) return null;
+  const tj = { id: j.id, run: j.run, name: j.name, conclusion: j.conclusion, runners: seen, lists: listsFiles(lines, used) };
+  for (const t of tests) {
+    if (counts(match[t.path])) continue;
+    const m = findPath(lines, t.path, used);
+    if (rank(m) > rank(match[t.path])) match[t.path] = { job: j.id, ...m };
+  }
+  return tj;
+}
+// Kept lines back into a log: runs that were not adjacent are split by a line no rule can match or read across.
+const GAP = '\u0000';
+function rebuild(kept) {
+  const out = []; let prev = null;
+  for (const [i, t] of kept) { if (prev !== null && i !== prev + 1) out.push(GAP); out.push(t); prev = i; }
+  return out;
+}
+
+// Per file: ran (path on a result or execution line) | skipped (only skip results: collected, all skipped; not ran) |
+// unreadable (a log failed to download, it may have run there) | not run (no job of its language's runners, or every
+// such job printed passing files, for Python from the same directory, and not this one) | quiet (otherwise: a job
+// ran a runner of its language without printing file names, e.g. `pytest -q`, xdist, a dot reporter).
+// PR class: all ran | some ran (one ran, one confirmed not run or skipped) | ran, rest unknown (one ran, the rest quiet
+// or unreadable) | none ran | quiet log | logs unavailable | no test job found.
+function classify({ tests, match, testJobs, logsFailed, eligible, external }) {
+  const status = Object.fromEntries(tests.map((t) => {
+    const m = match[t.path];
+    if (counts(m)) return [t.path, 'ran'];
+    if (logsFailed) return [t.path, 'unreadable'];
+    if (rank(m) === 2) return [t.path, 'skipped'];
+    const py = t.runner === 'pytest'; const dir = path.posix.dirname(t.path).replace(/^\.$/, ''); // root, as listsFiles writes it
+    const own = testJobs.filter((j) => j.runners.some((x) => PY_RUNNERS.includes(x) === py));
+    const listed = (j) => (py ? j.lists.pyDirs.some((d) => sameDir(dir, d)) : j.lists.js);
+    return [t.path, !own.length || own.every(listed) ? 'not run' : 'quiet'];
+  }));
+  const n = (s) => tests.filter((t) => status[t.path] === s).length;
+  let cls;
+  if (testJobs.length) {
+    if (n('ran') === tests.length) cls = 'all ran';
+    else if (n('ran')) cls = n('not run') + n('skipped') ? 'some ran' : 'ran, rest unknown';
+    else cls = n('unreadable') ? 'logs unavailable' : n('quiet') ? 'quiet log' : 'none ran';
+  } else if (logsFailed) cls = 'logs unavailable'; // a log we could not read may have been the test job
+  else if (!eligible.length && external.length) cls = 'logs unavailable';
+  else cls = 'no test job found';
+  return { status, cls };
+}
+const listsOut = (l) => ({ js: l.js, py: l.py, py_dirs: l.pyDirs.length });
+
+// ---------- one candidate ----------
+async function examine(agent, c) {
+  const [o, r] = c.repo.split('/');
+  const out = { agent: agent.id, repo: c.repo, pr: c.number };
+  let who = BOT[c.login];
+  out.identified_by = 'author';
+  if (!who) { // a person's login: read the issue for the app that opened it and the body
+    const iss = await api(`repos/${o}/${r}/issues/${c.number}`, (j) => ({ login: j.user?.login, app: j.performed_via_github_app?.slug || null, body: j.body || '' }));
+    if (iss.status !== 200) return { ...out, reason: `issue http ${iss.status}` };
+    who = identify(iss.body);
+    out.identified_by = BOT[iss.body.login] ? 'author' : APP[iss.body.app] ? `app ${iss.body.app}` : 'footer';
+  }
+  if (who !== agent.id) return { ...out, reason: `not this agent (${who || 'none'})` };
+  const files = [];
+  for (let page = 1; page <= 3; page++) {
+    const res = await api(`repos/${o}/${r}/pulls/${c.number}/files?per_page=100&page=${page}`, (j) => j.map((f) => ({ filename: f.filename, status: f.status, changes: f.changes })));
+    if (res.status !== 200) return { ...out, reason: `files http ${res.status}` };
+    files.push(...res.body);
+    if (res.body.length < 100) break;
+  }
+  const changed = files.filter((f) => ['added', 'modified', 'changed'].includes(f.status) || (f.status === 'renamed' && f.changes > 0))
+    .map((f) => f.filename).filter((f) => !/(^|\/)node_modules\//.test(f));
+  const jsC = changed.filter((f) => VITEST_FILE.test(f) || JEST_FILE.test(f));
+  const pyC = changed.filter((f) => PYTEST_FILE.test(f));
+  if (!jsC.length && !pyC.length) return { ...out, reason: 'no test file in diff' };
+
+  const pr = await api(`repos/${o}/${r}/pulls/${c.number}`, (j) => ({ base: j.base?.sha, head: j.head?.sha, merged_at: j.merged_at }));
+  if (pr.status !== 200) return { ...out, reason: `pull http ${pr.status}` };
+  const { base: ref, head, merged_at } = pr.body;
+  const tree = await api(`repos/${o}/${r}/git/trees/${ref}?recursive=1`, (j) => ({ truncated: j.truncated, cfgs: (j.tree || []).filter((t) => t.type === 'blob' && CFG.test(t.path)).map((t) => t.path) }));
+  if (tree.status !== 200) return { ...out, reason: `tree http ${tree.status}` };
+  const cfgs = tree.body.cfgs;
+
+  const tests = [];
+  for (const f of jsC) {
+    const rn = await jsRunner(o, r, ref, cfgs, f);
+    if (rn && (rn.runner === 'vitest' ? VITEST_FILE : JEST_FILE).test(f)) tests.push({ path: f, ...rn });
+  }
+  for (const f of pyC) { const rn = await pyRunner(o, r, ref, cfgs, f); if (rn) tests.push({ path: f, ...rn }); }
+  if (!tests.length) return { ...out, reason: 'no vitest/jest/pytest for the changed test files' };
+  const runners = [...new Set(tests.map((t) => t.runner))];
+
+  // CI at the head commit
+  const runsRes = await api(`repos/${o}/${r}/actions/runs?head_sha=${head}&per_page=100`, (j) => ({ total: j.total_count, runs: (j.workflow_runs || []).map((w) => ({ id: w.id, name: w.name, event: w.event, status: w.status, conclusion: w.conclusion })) }));
+  const checksRes = await api(`repos/${o}/${r}/commits/${head}/check-runs?per_page=100`, (j) => ({ checks: (j.check_runs || []).map((k) => ({ app: k.app?.slug, name: k.name, conclusion: k.conclusion })) }));
+  const all = runsRes.body?.runs || [];
+  const runs = all.filter((w) => w.event !== 'dynamic'); // `dynamic` is the agent's own session (Copilot), not CI
+  const { external, otherChecks } = outsideChecks(checksRes.body?.checks || []);
+  const jobs = [];
+  for (const w of runs.filter((w) => !['action_required', 'skipped'].includes(w.conclusion))) {
+    const jr = await api(`repos/${o}/${r}/actions/runs/${w.id}/jobs?per_page=100`, (j) => (j.jobs || []).map((x) => ({ id: x.id, name: x.name, conclusion: x.conclusion, steps: (x.steps || []).length, run: w.name })));
+    jobs.push(...(jr.body || []));
+  }
+  const prio = (n) => (/test|pytest|jest|vitest|unit|spec/i.test(n) ? 0 : /\bci\b|check|build|verify|python|node/i.test(n) ? 1 : 2);
+  const eligible = jobs.filter((x) => ['success', 'failure', 'cancelled', 'timed_out'].includes(x.conclusion)) // steps is often [] in the API even when the job ran
+    .sort((a, b) => prio(`${a.run} ${a.name}`) - prio(`${b.run} ${b.name}`) || a.id - b.id);
+
+  const match = {}; const testJobs = []; const read = []; let logsTried = 0, logsFailed = 0;
+  for (const j of eligible) {
+    if (logsTried >= MAX_LOGS || tests.every((t) => counts(match[t.path]))) break;
+    logsTried++;
+    const lg = await jobLog(o, r, j.id);
+    if (lg.status !== 200) { logsFailed++; read.push({ id: j.id, status: lg.status, lines: [] }); continue; }
+    const lines = cleanLog(lg.text).split('\n');
+    const used = new Set();
+    const tj = readJob(j, lines, tests, match, used);
+    if (tj) testJobs.push(tj);
+    read.push({ id: j.id, status: 200, lines: [...used].sort((a, b) => a - b).map((i) => [i, lines[i]]) });
+  }
+  const { status, cls } = classify({ tests, match, testJobs, logsFailed, eligible, external });
+  let why = null;
+  if (cls === 'no test job found') {
+    if (eligible.length) why = 'jobs ran, no runner output';
+    else if (runs.length) why = 'runs, but no job ran';
+    else {
+      const wf = await api(`repos/${o}/${r}/actions/workflows?per_page=1`, (j) => ({ total: j.total_count })); // today's count, not the base's
+      why = wf.body?.total ? 'workflows exist, none ran at the head' : 'no workflow in the repo';
+    }
+  }
+  const clean = (s) => String(s ?? '').replace(DASHES, '-'); // job names are free text; the archive keeps the house style
+  return {
+    ...out, reason: 'kept', merged_at, head, runners,
+    test_files: tests.map((t) => ({ path: t.path, runner: t.runner, config_at: t.at })),
+    class: cls, no_test_job_why: why,
+    ci: {
+      agent_session_runs: all.length - runs.length, runs: runs.length, runs_by_conclusion: runs.reduce((a, w) => ((a[w.conclusion || w.status] = (a[w.conclusion || w.status] || 0) + 1), a), {}),
+      external_checks: [...new Set(external.map((k) => k.app))], other_checks: otherChecks, jobs: jobs.length, jobs_eligible: eligible.length,
+      logs_tried: logsTried, logs_failed: logsFailed, capped: eligible.length > logsTried && !tests.every((t) => counts(match[t.path])),
+      test_jobs: testJobs.map((j) => ({ ...j, run: clean(j.run), name: clean(j.name), lists: listsOut(j.lists) })),
+    },
+    file_status: status,
+    evidence: Object.fromEntries(tests.map((t) => [t.path, match[t.path] || null])),
+    base_only: tests.filter((t) => match[t.path]?.tier === 'base').length,
+    merged_red: testJobs.some((j) => j.conclusion === 'failure'),
+    merged_missing_test_job: cls === 'no test job found',
+    read, // moved to lines.jsonl.gz before the row is written
+  };
+}
+
+// ---------- recompute: the class from the kept lines alone ----------
+function recomputePr(row, kept) {
+  const tests = row.test_files.map((t) => ({ path: t.path, runner: t.runner }));
+  const match = {}; const testJobs = []; let logsTried = 0, logsFailed = 0;
+  for (const j of kept.jobs) {
+    if (logsTried >= MAX_LOGS || tests.every((t) => counts(match[t.path]))) break;
+    logsTried++;
+    if (j.status !== 200) { logsFailed++; continue; }
+    const tj = readJob({ id: j.id }, rebuild(j.lines), tests, match);
+    if (tj) testJobs.push(tj);
+  }
+  const { status, cls } = classify({ tests, match, testJobs, logsFailed, eligible: { length: row.ci.jobs_eligible }, external: row.ci.external_checks });
+  const diffs = [];
+  const same = (what, a, b) => { if (JSON.stringify(a) !== JSON.stringify(b)) diffs.push(what); };
+  same('class', cls, row.class);
+  same('file_status', status, row.file_status);
+  same('evidence', Object.fromEntries(tests.map((t) => [t.path, match[t.path] || null])), row.evidence);
+  same('test_jobs', testJobs.map((j) => [j.id, j.runners, listsOut(j.lists)]), row.ci.test_jobs.map((j) => [j.id, j.runners, j.lists]));
+  same('logs', [logsTried, logsFailed], [row.ci.logs_tried, row.ci.logs_failed]);
+  return diffs;
+}
+const dayDir = (day) => path.join(DATA, ...day.split('-'));
+const readJsonl = (f) => fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+function archivedDays(prefix = '') {
+  if (!fs.existsSync(DATA)) return [];
+  const out = [];
+  for (const y of fs.readdirSync(DATA)) for (const m of fs.readdirSync(path.join(DATA, y))) for (const d of fs.readdirSync(path.join(DATA, y, m))) {
+    const day = `${y}-${m}-${d}`;
+    if (day.startsWith(prefix) && fs.existsSync(path.join(DATA, y, m, d, 'day.json'))) out.push(day);
+  }
+  return out.sort();
+}
+// Every stored PR of the matching days; nothing to compare is a failure, not a pass.
+function recompute(prefix = '') {
+  let prs = 0, bad = 0;
+  const days = archivedDays(prefix);
+  for (const day of days) {
+    const rows = readJsonl(path.join(dayDir(day), 'prs.jsonl'));
+    const kept = new Map(zlib.gunzipSync(fs.readFileSync(path.join(dayDir(day), 'lines.jsonl.gz'))).toString('utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).map((k) => [`${k.repo}#${k.pr}`, k]));
+    for (const row of rows) {
+      prs++;
+      const k = kept.get(`${row.repo}#${row.pr}`);
+      const diffs = k ? recomputePr(row, k) : ['no stored lines'];
+      if (diffs.length) { bad++; console.error(`recompute FAIL ${day} ${row.agent} ${row.repo}#${row.pr}: ${diffs.join(', ')}`); }
+    }
+  }
+  if (!prs) { console.error(`recompute FAIL: no archived PR matches "${prefix}"`); return false; }
+  console.log(`recompute: ${prs - bad}/${prs} PRs over ${days.length} days give the stored class, file status and evidence`);
+  return !bad;
+}
+
+// ---------- self-test of the offline parts: each case must be able to fail ----------
+function selfTest() {
+  let n = 0;
+  const ok = (c, m) => { n++; if (!c) { console.error('self-test FAIL:', m); process.exitCode = 1; } };
+  ok(VITEST_FILE.test('src/a.test.ts') && !VITEST_FILE.test('src/__tests__/a.ts'), 'vitest naming');
+  ok(JEST_FILE.test('src/__tests__/a.ts') && !JEST_FILE.test('src/a.test.mjs'), 'jest naming');
+  ok(PYTEST_FILE.test('tests/test_a.py') && PYTEST_FILE.test('a_test.py') && !PYTEST_FILE.test('tests/conftest.py'), 'pytest naming');
+  const log1 = cleanLog('﻿2026-11-20T10:11:12.1234567Z \x1b[32mPASS\x1b[39m \x1b[2msrc/\x1b[22m\x1b[1ma.test.ts\x1b[22m\n2026-11-20T10:11:12.2Z tests\\unit\\test_b.py::test_x PASSED\n x mytests/test_c.py');
+  const lines = log1.split('\n');
+  ok(findPath(lines, 'src/a.test.ts')?.tier === 'full', 'jest PASS line with colours');
+  ok(findPath(lines, 'pkg/tests/unit/test_b.py')?.tier === 'suffix', 'windows path, monorepo prefix');
+  ok(findPath(lines, 'tests/test_c.py')?.tier === 'base', 'no match inside another directory name');
+  ok(findPath(lines, 'src/zzz.test.ts') === null, 'absent file');
+  ok(INVOKED.pytest[0].test('==== test session starts ====') && !INVOKED.vitest.some((re) => re.test('added vitest@3.2.4')), 'invocation signatures');
+  const py = (t) => INVOKED.pytest.some((re) => re.test(t));
+  ok(py('532 passed in 23.55s') && py('==== 3 failed, 10 passed in 1.20s ====') && !py('  43 passed (3.8m)') && !py('Ran 12 tests in 0.5s'), 'pytest -q summary, not playwright or unittest');
+  const li = (l) => listsFiles([l]);
+  ok(li('tests/test_a.py ....F.   [ 40%]').py && li('[gw1] [ 10%] PASSED tests/test_a.py::test_x').py && !li('FAILED tests/test_a.py::test_x - AssertionError').py && !li('.......... [ 40%]').py, 'pytest lists passing files');
+  ok(li(' ✓ src/a.test.ts (3 tests) 5ms').js && li('PASS src/__tests__/a.ts').js && !li(' Test Files  7 passed (7)').js, 'vitest and jest list passing files');
+  ok(li('[gw1] [ 10%] PASSED tests/unit/test_a.py::test_x').pyDirs[0] === 'tests/unit' && sameDir('backend/tests/unit', 'tests/unit') && !sameDir('tests', 'tests_e2e') && !sameDir('tests', ''), 'pytest listed directories');
+  const cp = ['copying tests/test_a.py -> pkg-0.1/tests', 'tests/test_b.py      104      8    92%', '    at fn (/w/src/c.test.ts:49:19)'];
+  ok(findPath(cp, 'tests/test_a.py').kind === 'other' && !counts(findPath(cp, 'tests/test_a.py')) && counts(findPath(cp, 'tests/test_b.py')) && counts(findPath(cp, 'src/c.test.ts')), 'build copy lines do not count, coverage rows and stack frames do');
+  // skipped tests did not run; Playwright and unittest -v lines do count
+  const sk = ['tests/test_s.py sssss [ 75%]', 'tests/test_m.py ss.s [ 80%]', ' ↓ src/s.test.ts (1 test | 1 skipped)', 'tests/test_v.py::test_x SKIPPED (no db) [ 10%]'];
+  ok(findPath(['tests/test_d.py sssss [ 27%]', '1.95s call     tests/test_d.py::test_x[a]'], 'tests/test_d.py').skipped && counts(findPath(['tests/test_e.py sss [ 27%]', 'tests/test_e.py ... [ 90%]'], 'tests/test_e.py')), 'a durations row is not a result; a later run is');
+  ok(findPath(['tests/test_w.py sssss [ 27%]', 'tests/test_w.py::test_x[gpu]', '  /w/a.py:3: UserWarning: no gpu'], 'tests/test_w.py').skipped && counts(findPath(['tests/test_r.py ssssssss [ 30%]', 'ssssssss [ 31%]', '......s. [ 32%]'], 'tests/test_r.py')) && findPath(['tests/test_q.py ssssssss [ 30%]', 'tests/test_z.py .. [ 31%]'], 'tests/test_q.py').skipped, 'a warnings node id is not a result; a wrapped progress row is read on');
+  ok(counts(findPath(['##[group]Run flake8 cl_ai test_cmd_ai.py --show-source', 'test_clear (test_cmd_ai.TestCLAI.test_clear) ... ok'], 'test_cmd_ai.py')), 'a unittest result behind a lint line that named the file first');
+  ok(findPath(sk, 'tests/test_s.py').skipped && !counts(findPath(sk, 'tests/test_s.py')) && counts(findPath(sk, 'tests/test_m.py')) && findPath(sk, 'src/s.test.ts').skipped && findPath(sk, 'tests/test_v.py').skipped, 'all-skipped files are not ran');
+  const pw = ['  ✓  1 [chromium] › e2e-tests/ai-chat.spec.ts:4:1 › chat opens (1.2s)', 'test_clear (test_cmd_ai.TestCLAI.test_clear) ... ok', 'test_db (pkg.tests.test_b.TestB.test_db) ... skipped \'no db\''];
+  ok(INVOKED.playwright[0].test('Running 12 tests using 2 workers') && INVOKED.unittest[0].test('Ran 75 tests in 2.516s') && counts(findPath(pw, 'e2e-tests/ai-chat.spec.ts')) && counts(findPath(pw, 'test_cmd_ai.py')) && findPath(pw, 'pkg/tests/test_b.py').skipped && !findPath(['import tests.test_x failed'], 'tests/test_x.py'), 'playwright and unittest lines');
+  // PR classes from fake jobs: each rule must be able to fail
+  const T = (p, runner = 'pytest') => ({ path: p, runner });
+  const J = (runners, lists) => ({ runners, lists: { js: false, pyDirs: [], ...lists } });
+  const R = { tier: 'full', kind: 'result' };
+  const cl = (x) => classify({ match: {}, testJobs: [], logsFailed: 0, eligible: [], external: [], ...x }).cls;
+  ok(cl({ tests: [T('test_root.py')], testJobs: [J(['unittest'], { pyDirs: [''] })] }) === 'none ran', 'a root file against a root listing');
+  ok(cl({ tests: [T('tests/test_a.py')], testJobs: [J(['pytest'])] }) === 'quiet log', 'quiet: pytest ran without printing file names');
+  ok(cl({ tests: [T('tests/test_a.py')], testJobs: [J(['pytest'], { pyDirs: ['tests'] })] }) === 'none ran', 'none ran: pytest printed that directory, not this file');
+  ok(cl({ tests: [T('src/a.test.ts', 'vitest')], testJobs: [J(['pytest'])] }) === 'none ran', 'none ran: the file\'s runner never ran');
+  ok(cl({ tests: [T('tests/test_a.py'), T('tests/test_b.py')], match: { 'tests/test_a.py': R }, testJobs: [J(['pytest'], { pyDirs: ['tests'] })] }) === 'some ran', 'some ran: one ran, one confirmed not run');
+  ok(cl({ tests: [T('tests/test_a.py'), T('tests/test_b.py')], match: { 'tests/test_a.py': R }, testJobs: [J(['pytest'])] }) === 'ran, rest unknown', 'one ran, the other quiet');
+  ok(cl({ tests: [T('tests/test_a.py')], match: { 'tests/test_a.py': { ...R, skipped: true } }, testJobs: [J(['pytest'])] }) === 'none ran', 'all skipped counts as not ran');
+  ok(cl({ tests: [T('tests/test_a.py')], testJobs: [J(['pytest'])], logsFailed: 1 }) === 'logs unavailable', 'an unreadable log blocks none ran');
+  ok(cl({ tests: [T('a.test.ts', 'vitest')] }) === 'no test job found' && cl({ tests: [T('a.test.ts', 'vitest')], external: [{ app: 'circleci' }] }) === 'logs unavailable', 'no test job, or CI outside Actions');
+  const oc = outsideChecks([{ app: 'circleci-checks', name: 'build' }, { app: 'gitguardian', name: 'GitGuardian Security Checks' }, { app: 'vercel', name: 'Vercel Preview Comments' }, { app: 'github-actions', name: 'test' }]);
+  ok(oc.external.length === 1 && oc.otherChecks.join() === 'gitguardian,vercel', 'a secret scanner is not CI');
+  ok(identify({ login: 'someone', app: 'claude', body: 'see https://chatgpt.com/codex/tasks/task_e_1' }) === 'claude-code' && identify({ login: 'someone', app: null, body: 'Applied from Codex Cloud task https://chatgpt.com/codex/tasks/task_e_1' }) === null && identify({ login: 'someone', app: 'chatgpt-codex-connector', body: '' }) === 'codex', 'author or app first, a Codex link alone is no one');
+  ok(identify({ login: 'x', app: null, body: 'Summary\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n<!-- coderabbit -->\n## Summary by CodeRabbit\n' + 'x'.repeat(400) }) === 'claude-code' && identify({ login: 'x', app: null, body: 'Fix.\n\nGenerated with [Claude Code](https://claude.ai/code)' }) === 'claude-code' && identify({ login: 'x', app: null, body: 'Detects footers such as "Generated with [Claude Code](https://claude.com/claude-code)".' }) === null, 'the Claude Code footer is a line of its own, a review bot may append after it');
+  // new with the daily archive: slots cover the day, and the kept lines give back the class the whole log gave
+  ok([1, 26, 800, 801, 1724, 2380, 20000, 1e7].every((t) => 24 % slotHoursFor(t) === 0) && slotHoursFor(26) === 24 && slotHoursFor(1724) === 8 && slotHoursFor(1e7) === 1, 'day slots divide 24 and shrink with volume');
+  const fake = (logLines, tests, jobs = [{ id: 1 }]) => { // live read with `used`, then recompute from the kept lines only
+    const match = {}; const tj = [];
+    const read = jobs.map((j) => { const used = new Set(); const t = readJob(j, logLines, tests, match, used); if (t) tj.push(t); return { id: j.id, status: 200, lines: [...used].sort((a, b) => a - b).map((i) => [i, logLines[i]]) }; });
+    const { status, cls } = classify({ tests, match, testJobs: tj, logsFailed: 0, eligible: jobs, external: [] });
+    const row = { class: cls, file_status: status, test_files: tests, evidence: Object.fromEntries(tests.map((t) => [t.path, match[t.path] || null])), ci: { jobs_eligible: jobs.length, external_checks: [], logs_tried: jobs.length, logs_failed: 0, test_jobs: tj.map((j) => ({ id: j.id, runners: j.runners, lists: listsOut(j.lists) })) } };
+    return { row, read, kept: read.reduce((a, j) => a + j.lines.length, 0) };
+  };
+  const big = ['setup', '==== test session starts ====', ...Array(300).fill('noise line'), 'tests/test_k.py ssssssss [ 30%]', 'ssssssss [ 31%]', '......s. [ 32%]', 'tests/test_q.py ssss [ 40%]', ...Array(300).fill('more noise'), 'tests/unit/test_p.py::test_x PASSED [ 90%]', '', '  12 passed, 4 skipped in 3.10s'];
+  const f1 = fake(big, [T('tests/test_k.py'), T('tests/test_q.py'), T('tests/unit/test_p.py'), T('tests/test_gone.py')]);
+  ok(!recomputePr(f1.row, { jobs: f1.read }).length && f1.kept < 20 && f1.row.class === 'some ran', 'kept lines alone give the class back, skip rows read on, noise dropped');
+  const f2 = fake(['Test Files', '  3 passed (3)', ' ✓ src/a.test.ts (2 tests) 4ms'], [T('src/a.test.ts', 'vitest'), T('src/b.test.ts', 'vitest')]);
+  ok(!recomputePr(f2.row, { jobs: f2.read }).length && f2.row.class === 'some ran', 'a runner signature split over two lines is kept whole');
+  const without = (s) => ({ jobs: f1.read.map((j) => ({ ...j, lines: j.lines.filter(([, t]) => !t.includes(s)) })) });
+  ok(recomputePr(f1.row, without('session starts')).includes('class') && recomputePr(f1.row, without('test_p.py')).includes('file_status'), 'a kept line removed changes what is recomputed');
+  const vt = (kept) => INVOKED.vitest[1].test(rebuild(kept).join('\n'));
+  ok(rebuild([[3, 'a'], [4, 'b'], [9, 'c']]).join('|') === `a|b|${GAP}|c` && vt([[1, 'Test Files'], [2, '  3 passed (3)']]) && !vt([[1, 'Test Files'], [5, '  3 passed (3)']]), 'a gap splits runs that were not adjacent');
+  console.log(process.exitCode ? 'self-test: failed' : `self-test: ${n} cases passed`);
+}
+
+// ---------- one day ----------
+async function archiveDay() {
+  const yesterday = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+  DAY = arg('--day') || yesterday;
+  if (!/^\d{4}-\d\d-\d\d$/.test(DAY) || Number.isNaN(Date.parse(DAY))) { console.error(`bad --day ${DAY}`); process.exit(2); }
+  if (Date.parse(`${DAY}T23:59:59Z`) >= Date.now()) { console.error(`${DAY} has not ended in UTC`); process.exit(2); }
+  WINDOW = [`${DAY}T00:00:00Z`, `${DAY}T23:59:59Z`];
+  const dir = dayDir(DAY);
+  if (fs.existsSync(path.join(dir, 'day.json'))) { console.log(`day ${DAY} is already archived: skipped`); return; }
+  CACHE = arg('--cache-dir') || path.join(os.tmpdir(), 'green-index-cache');
+  for (const d of ['api', 'logs']) fs.mkdirSync(path.join(CACHE, d), { recursive: true });
+  const t0 = Date.now(); const deadline = t0 + Number(arg('--minutes', 45)) * 60e3;
+  const pools = {};
+  for (const a of AGENTS) { pools[a.id] = await drawPool(a); log(`${DAY} ${a.id}: pool ${pools[a.id].pool.length}`); }
+  let late = false;
+  const results = await Promise.all(AGENTS.map(async (a) => {
+    const kept = [], cands = [];
+    for (const [draw, c] of pools[a.id].pool.entries()) {
+      // a candidate that turns out to be another agent's (or nobody's) PR does not use up the cap
+      if (kept.length >= PER_AGENT || cands.filter((x) => !x.reason.startsWith('not this agent')).length >= MAX_EXAMINE) break;
+      if (Date.now() > deadline) { late = true; break; }
+      let res;
+      try { res = await examine(a, c); } catch (e) { res = { agent: a.id, repo: c.repo, pr: c.number, reason: `error ${String(e.message).slice(0, 60)}` }; }
+      cands.push({ agent: a.id, draw, repo: c.repo, pr: c.number, reason: res.reason });
+      if (res.reason === 'kept') kept.push({ day: DAY, draw, ...res });
+    }
+    log(`${DAY} ${a.id}: kept ${kept.length} of ${cands.length} drawn`);
+    return { kept, cands };
+  }));
+  const kept = results.flatMap((x) => x.kept); const cands = results.flatMap((x) => x.cands);
+  // An empty day is a bug until shown otherwise: nothing is written, so the next run tries the day again.
+  if (!kept.length) { console.error(`${DAY}: nothing kept from ${cands.length} candidates: treat as a failure`); process.exit(1); }
+  const lines = kept.map((k) => ({ repo: k.repo, pr: k.pr, jobs: k.read }));
+  const logStatus = {};
+  for (const k of kept) for (const j of k.read) logStatus[j.status] = (logStatus[j.status] || 0) + 1;
+  for (const k of kept) delete k.read;
+  const tried = Object.values(logStatus).reduce((a, b) => a + b, 0);
+  const day = {
+    day: DAY, measured_at: new Date().toISOString(), seconds: Math.round((Date.now() - t0) / 1000), api_calls: calls,
+    sample: { seed: SEED, per_agent: PER_AGENT, max_examine: MAX_EXAMINE, pool: POOL, max_slots: MAX_SLOTS, max_logs: MAX_LOGS },
+    stopped_by_deadline: late,
+    logs: { tried, by_status: logStatus, all_gone: tried > 0 && !logStatus[200] }, // logs GitHub no longer serves: the day's classes are "logs unavailable"
+    agents: Object.fromEntries(AGENTS.map((a) => [a.id, {
+      search_totals: pools[a.id].totals, pool: pools[a.id].pool.length,
+      drawn: cands.filter((c) => c.agent === a.id).length, kept: kept.filter((k) => k.agent === a.id).length,
+    }])),
+    frame: Object.fromEntries(AGENTS.map((a) => [a.id, pools[a.id].frame])),
+  };
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'prs.jsonl'), kept.map((k) => JSON.stringify(k)).join('\n') + '\n');
+  fs.writeFileSync(path.join(dir, 'candidates.jsonl'), cands.map((k) => JSON.stringify(k)).join('\n') + '\n');
+  fs.writeFileSync(path.join(dir, 'lines.jsonl.gz'), zlib.gzipSync(lines.map((k) => JSON.stringify(k)).join('\n') + '\n', { level: 9 }));
+  fs.writeFileSync(path.join(dir, 'day.json'), JSON.stringify(day, null, 1) + '\n'); // last: its presence marks the day done
+  const by = (a) => kept.filter((k) => k.agent === a).map((k) => k.class);
+  for (const a of AGENTS) log(`${DAY} ${a.id}: ${by(a.id).length} kept (${Object.entries(by(a.id).reduce((m, c) => ((m[c] = (m[c] || 0) + 1), m), {})).map(([c, v]) => `${c} ${v}`).join(', ')})`);
+  if (!recompute(DAY)) process.exit(1); // the day just written must recompute from its own kept lines
+  console.log(`archived ${DAY}: ${kept.length} PRs, ${calls.core} core and ${calls.search} search calls, ${day.seconds}s`);
+}
+
+// ---------- main ----------
+if (args.includes('--self-test')) { selfTest(); if (!recompute()) process.exitCode = 1; }
+else if (args.includes('--recompute')) { if (!recompute(arg('--recompute', ''))) process.exitCode = 1; }
+else await archiveDay();
