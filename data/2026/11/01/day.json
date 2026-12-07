@@ -1,0 +1,176 @@
+{
+ "day": "2026-11-01",
+ "measured_at": "2026-12-07T16:09:01.149Z",
+ "seconds": 1011,
+ "api_calls": {
+  "core": 462,
+  "search": 34
+ },
+ "sample": {
+  "seed": 20261207,
+  "per_agent": 5,
+  "max_examine": 60,
+  "pool": 120,
+  "max_slots": 6,
+  "max_logs": 40
+ },
+ "stopped_by_deadline": false,
+ "logs": {
+  "tried": 95,
+  "by_status": {
+   "200": 94,
+   "404": 1
+  },
+  "all_gone": false
+ },
+ "agents": {
+  "copilot": {
+   "search_totals": {
+    "author:app/copilot-swe-agent": 1224
+   },
+   "pool": 82,
+   "drawn": 53,
+   "kept": 5
+  },
+  "devin": {
+   "search_totals": {
+    "author:app/devin-ai-integration": 831
+   },
+   "pool": 50,
+   "drawn": 18,
+   "kept": 5
+  },
+  "jules": {
+   "search_totals": {
+    "author:app/google-labs-jules": 210
+   },
+   "pool": 4,
+   "drawn": 4,
+   "kept": 0
+  },
+  "cursor": {
+   "search_totals": {
+    "author:app/cursor": 326,
+    "\"cursor.com/background-agent\" in:body": 9841
+   },
+   "pool": 169,
+   "drawn": 16,
+   "kept": 5
+  },
+  "codex": {
+   "search_totals": {
+    "label:codex": 103,
+    "\"https://chatgpt.com/codex/tasks\" in:body": 3
+   },
+   "pool": 2,
+   "drawn": 2,
+   "kept": 0
+  },
+  "claude-code": {
+   "search_totals": {
+    "\"Generated with Claude Code\" in:body": 187610
+   },
+   "pool": 187,
+   "drawn": 24,
+   "kept": 5
+  }
+ },
+ "frame": {
+  "copilot": [
+   {
+    "query": "author:app/copilot-swe-agent",
+    "slot": "2026-11-01T00:00:00.000Z/12h",
+    "total": 439,
+    "page": 5,
+    "items": 39
+   },
+   {
+    "query": "author:app/copilot-swe-agent",
+    "slot": "2026-11-01T12:00:00.000Z/12h",
+    "total": 785,
+    "page": 2,
+    "items": 100
+   }
+  ],
+  "devin": [
+   {
+    "query": "author:app/devin-ai-integration",
+    "slot": "2026-11-01T00:00:00.000Z/12h",
+    "total": 244,
+    "page": 3,
+    "items": 44
+   },
+   {
+    "query": "author:app/devin-ai-integration",
+    "slot": "2026-11-01T12:00:00.000Z/12h",
+    "total": 587,
+    "page": 6,
+    "items": 87
+   }
+  ],
+  "jules": [
+   {
+    "query": "author:app/google-labs-jules",
+    "slot": "2026-11-01T00:00:00.000Z/24h",
+    "total": 210,
+    "page": 3,
+    "items": 10
+   }
+  ],
+  "cursor": [
+   {
+    "query": "author:app/cursor",
+    "slot": "2026-11-01T00:00:00.000Z/24h",
+    "total": 326,
+    "page": 2,
+    "items": 100
+   },
+   {
+    "query": "\"cursor.com/background-agent\" in:body",
+    "slot": "2026-11-01T04:00:00.000Z/1h",
+    "total": 347,
+    "page": 3,
+    "items": 100
+   },
+   {
+    "query": "\"cursor.com/background-agent\" in:body",
+    "slot": "2026-11-01T07:00:00.000Z/1h",
+    "total": 340,
+    "page": 3,
+    "items": 100
+   }
+  ],
+  "codex": [
+   {
+    "query": "label:codex",
+    "slot": "2026-11-01T00:00:00.000Z/24h",
+    "total": 103,
+    "page": 2,
+    "items": 3
+   },
+   {
+    "query": "\"https://chatgpt.com/codex/tasks\" in:body",
+    "slot": "2026-11-01T00:00:00.000Z/24h",
+    "total": 3,
+    "page": 1,
+    "items": 3
+   }
+  ],
+  "claude-code": [
+   {
+    "query": "\"Generated with Claude Code\" in:body",
+    "slot": "2026-11-01T20:00:00.000Z/1h",
+    "total": 9229,
+    "page": 6,
+    "items": 100
+   },
+   {
+    "query": "\"Generated with Claude Code\" in:body",
+    "slot": "2026-11-01T12:00:00.000Z/1h",
+    "total": 8298,
+    "page": 5,
+    "items": 100
+   }
+  ]
+ }
+}
