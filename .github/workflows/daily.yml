@@ -41,6 +41,11 @@ jobs:
           DAY: ${{ inputs.day }}
         run: node green.mjs --day "$DAY" --cache-dir "$RUNNER_TEMP/cache" | tee "$RUNNER_TEMP/out.txt"
 
+      - name: Token budget left
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X GET rate_limit --jq '.resources | "core \(.core.remaining) of \(.core.limit), search \(.search.remaining) of \(.search.limit)"'
+
       - name: Commit
         run: |
           git config user.name "efaimo ai"
