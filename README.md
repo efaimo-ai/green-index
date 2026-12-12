@@ -15,7 +15,12 @@ data/YYYY/MM/DD/day.json        sample settings, search totals and slots read, A
 data/YYYY/MM/DD/prs.jsonl       one row per measured PR (the pilot's data.jsonl row plus the day)
 data/YYYY/MM/DD/candidates.jsonl every candidate drawn and why it was kept or dropped
 data/YYYY/MM/DD/lines.jsonl.gz  per measured PR and per job log read: HTTP status, and the lines the decision read with their line numbers
+control/YYYY/MM/run.json        the month's control sample: settings, API calls, and per repository what was merged, left out, examined and kept
+control/YYYY/MM/prs.jsonl       one row per control PR, the same row a measured agent PR gets (`agent` is `control`, `month` in place of `day`)
+control/YYYY/MM/candidates.jsonl every control candidate examined and why it was kept or dropped
+control/YYYY/MM/lines.jsonl.gz  the log lines each control PR's decision read, as for a day
 reports/YYYY-MM.md              the month's numbers per agent and overall
+reports/YYYY-MM.json            the same numbers as data
 .github/workflows/daily.yml     03:17 UTC every day: self-test, archive yesterday and one missing day, commit
 .github/workflows/monthly.yml   06:41 UTC on the 2nd: recompute last month, write its report, commit
 ```
@@ -47,6 +52,20 @@ Measured over the 36 days archived from 2026-11-01 to 2026-12-06: a day made 398
 
 Five a day gives at most 150 PRs per agent per month, but not 150 independent ones: the sample takes one PR per repository per agent per day, so a busy repository comes back on other days (in November 2026 one repository gave Codex 28 of its 117). The monthly report therefore counts twice. Its headline count keeps one PR per repository per agent for the month: of an agent's PRs from one repository, the one whose sha-1 of seed, month, agent, repository and PR number (`20261207:2026-11:codex:owner/name#12`) is lowest stands for the repository, whatever its class. Below that it keeps every PR measured. Every share carries a 95% interval with repositories as clusters (ratio estimator, linearized variance with G/(G-1) over G repositories, normal approximation). In November 2026 the headline all-ran share was 47.2% ±4.1 over 583 PRs, and over all 760 measured 49.9% ±5.5, where a simple random sample of 760 would claim ±3.6; per agent the headline intervals run from ±8.0 (Claude Code, 150 PRs) to ±15.2 (Jules, 42). Jules is the exception: from 2026-11-13 its public merged PRs fell to between 0 and 25 a day, so most days it has fewer than five candidates that change a test file.
 
+## Control sample
+
+The index measures agent PRs. What the same repositories do with PRs that no agent opened is the comparison a reader asks for first, and `node green.mjs --control YYYY-MM` takes it for a month.
+
+- **Repositories.** Every repository behind the month's headline rows. The headline count keeps one PR per repository per agent, so these are all the repositories the month's archive measured (582 for November 2026).
+- **Candidates.** For each repository the search API lists the PRs merged in the month (UTC). A PR is left out when it carries an agent's mark, when its author is not a person's account (`type` other than `User`), or when a GitHub App opened it (`run.json` names the app, since other agents open PRs this way; the report names one only when it did so in three or more repositories, because a private app's name can be its owner's). An agent's mark is the attribution rule above and, more widely, anything the agents' searches match (a Codex task link, a Cursor run link, the Claude Code phrase), so a PR that only links a Codex task is not that agent's and is not a control PR either. A repository that merged more than 1,000 PRs in the month is read day by day.
+- **Choice.** The candidates are ordered by the sha-1 of seed, month, `control`, repository and PR number (`20261207:2026-11:control:owner/name#12`) and examined in that order, at most 8, until one passes the agent sample's rule: its diff adds or changes a test file that vitest, jest or pytest collects by default, in a repository configured for that runner at the PR base. That one is the repository's control PR. A repository can end without one.
+- **Measurement.** The same function keeps and classes a control PR and an agent PR (`measure` in `green.mjs`), and the same lines are kept from its logs.
+- **Words.** A control PR is a PR that a person's account opened and that carries none of the six agents' marks. The person may have used an AI tool, so it is not called code a person wrote.
+
+The run reads only, like the daily one, and uses the local `gh` token. It waits when a rate limit is reached (search 30 a minute, core 5,000 an hour) instead of failing, and waits out an outage. Each finished repository leaves a file under `<cache-dir>/control/YYYY-MM/`, so a run that stopped goes on where it was, and with the cache a second run makes no call. A repository where a call ended with no answer (a server error after eight tries) is not finished and is asked again by the next run; `--accept-unanswered` takes such an answer as it is and counts it in `run.json`. Progress is appended to `<cache-dir>/control/YYYY-MM/progress.log`.
+
+`run.json` is written last, after the control rows recompute from their kept lines, and carries `complete: true` only when every repository is finished. `--recompute` and `--self-test` check a control month the way they check a day. `report.mjs` adds the section "PRs opened by a person's account in the same repositories" and the `control` block of the JSON only for a complete run, and fails when the control was taken from other repositories than the headline rows'; without a complete run the report is byte for byte what it was. The section has an unpaired table with the agent table's columns, and a paired one: each headline row beside its repository's control PR, with how many of an agent's headline rows have a pair, the two-by-two of "all ran", the difference in points with a 95% interval (repositories as clusters), and the classes crossed. Many repositories have no control PR, because every PR they merged in the month carries an agent's mark (15 of the first 25 looked at), so the pairs are the repositories where people open PRs too.
+
 ## What is kept from a log
 
 Not whole logs. For each job log a PR's decision read, `lines.jsonl.gz` keeps:
@@ -68,7 +87,9 @@ node green.mjs --self-test                       # rule cases, then the whole ar
 node green.mjs --cache-dir <dir>                 # yesterday, then one missing day of the last 14; needs an authenticated gh
 node green.mjs --day 2026-12-06 --cache-dir <dir> # one day
 node green.mjs --recompute 2026-11               # a year, a month or a day
-node report.mjs --month 2026-11                  # writes reports/2026-11.md
+node report.mjs --month 2026-11                  # writes reports/2026-11.md and .json
+node green.mjs --control 2026-11 --cache-dir <dir> --max-per-hour 4000   # the month's control sample; run it again to go on
+node green.mjs --control 2026-11 --cache-dir <dir> --limit 25            # the first 25 repositories in seeded order
 ```
 
 On a token shared with other work, `--max-per-hour 2700 --search-gap-ms 3000` paces the calls. `--cache-dir` keeps every API answer and log, so a second run of the same day makes no network calls.
