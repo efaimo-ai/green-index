@@ -1,0 +1,321 @@
+{
+  "month": "2026-11",
+  "days": {
+    "archived": 30,
+    "in_month": 30,
+    "missing": []
+  },
+  "sample": {
+    "seed": 20261207,
+    "per_agent_per_day": 5
+  },
+  "logs": {
+    "tried": 2524,
+    "not_served": 81,
+    "by_status": {
+      "404": 75,
+      "410": 6
+    },
+    "prs_left_undecided": 13,
+    "days_with_no_log": []
+  },
+  "agents": [
+    {
+      "id": "copilot",
+      "name": "Copilot"
+    },
+    {
+      "id": "devin",
+      "name": "Devin"
+    },
+    {
+      "id": "jules",
+      "name": "Jules"
+    },
+    {
+      "id": "cursor",
+      "name": "Cursor"
+    },
+    {
+      "id": "codex",
+      "name": "Codex"
+    },
+    {
+      "id": "claude-code",
+      "name": "Claude Code"
+    }
+  ],
+  "headline": {
+    "n": 583,
+    "rows": [
+      {
+        "agent": "copilot",
+        "n": 101,
+        "all_ran": 47,
+        "some_ran": 1,
+        "none_ran": 4,
+        "no_test_job": 39,
+        "undecided": 10,
+        "merged_red": 5,
+        "all_ran_share": {
+          "pct": 46.5,
+          "pm": 9.8
+        }
+      },
+      {
+        "agent": "devin",
+        "n": 120,
+        "all_ran": 46,
+        "some_ran": 7,
+        "none_ran": 2,
+        "no_test_job": 32,
+        "undecided": 33,
+        "merged_red": 4,
+        "all_ran_share": {
+          "pct": 38.3,
+          "pm": 8.7
+        }
+      },
+      {
+        "agent": "jules",
+        "n": 42,
+        "all_ran": 19,
+        "some_ran": 0,
+        "none_ran": 7,
+        "no_test_job": 10,
+        "undecided": 6,
+        "merged_red": 1,
+        "all_ran_share": {
+          "pct": 45.2,
+          "pm": 15.2
+        }
+      },
+      {
+        "agent": "cursor",
+        "n": 127,
+        "all_ran": 65,
+        "some_ran": 1,
+        "none_ran": 3,
+        "no_test_job": 34,
+        "undecided": 24,
+        "merged_red": 2,
+        "all_ran_share": {
+          "pct": 51.2,
+          "pm": 8.7
+        }
+      },
+      {
+        "agent": "codex",
+        "n": 43,
+        "all_ran": 22,
+        "some_ran": 2,
+        "none_ran": 2,
+        "no_test_job": 8,
+        "undecided": 9,
+        "merged_red": 0,
+        "all_ran_share": {
+          "pct": 51.2,
+          "pm": 15.1
+        }
+      },
+      {
+        "agent": "claude-code",
+        "n": 150,
+        "all_ran": 76,
+        "some_ran": 3,
+        "none_ran": 6,
+        "no_test_job": 44,
+        "undecided": 21,
+        "merged_red": 3,
+        "all_ran_share": {
+          "pct": 50.7,
+          "pm": 8
+        }
+      },
+      {
+        "agent": "all",
+        "n": 583,
+        "all_ran": 275,
+        "some_ran": 14,
+        "none_ran": 24,
+        "no_test_job": 167,
+        "undecided": 103,
+        "merged_red": 15,
+        "all_ran_share": {
+          "pct": 47.2,
+          "pm": 4.1
+        }
+      }
+    ],
+    "decided": 313,
+    "none_ran_among_decided": {
+      "n": 24,
+      "pct": 7.7,
+      "pm": 3
+    },
+    "no_trace": {
+      "n": 191,
+      "pct": 32.8,
+      "pm": 3.8
+    },
+    "undecided_by_reason": {
+      "ran, rest unknown": 7,
+      "quiet log": 86,
+      "logs unavailable": 10
+    },
+    "merged_red": {
+      "n": 15,
+      "pct": 2.6
+    }
+  },
+  "every": {
+    "n": 760,
+    "rows": [
+      {
+        "agent": "copilot",
+        "n": 125,
+        "all_ran": 58,
+        "some_ran": 2,
+        "none_ran": 4,
+        "no_test_job": 50,
+        "undecided": 11,
+        "merged_red": 5,
+        "all_ran_share": {
+          "pct": 46.4,
+          "pm": 11.4
+        }
+      },
+      {
+        "agent": "devin",
+        "n": 150,
+        "all_ran": 63,
+        "some_ran": 8,
+        "none_ran": 2,
+        "no_test_job": 36,
+        "undecided": 41,
+        "merged_red": 4,
+        "all_ran_share": {
+          "pct": 42,
+          "pm": 9.2
+        }
+      },
+      {
+        "agent": "jules",
+        "n": 68,
+        "all_ran": 32,
+        "some_ran": 0,
+        "none_ran": 12,
+        "no_test_job": 11,
+        "undecided": 13,
+        "merged_red": 3,
+        "all_ran_share": {
+          "pct": 47.1,
+          "pm": 15.9
+        }
+      },
+      {
+        "agent": "cursor",
+        "n": 150,
+        "all_ran": 79,
+        "some_ran": 1,
+        "none_ran": 4,
+        "no_test_job": 35,
+        "undecided": 31,
+        "merged_red": 2,
+        "all_ran_share": {
+          "pct": 52.7,
+          "pm": 9.9
+        }
+      },
+      {
+        "agent": "codex",
+        "n": 117,
+        "all_ran": 71,
+        "some_ran": 11,
+        "none_ran": 5,
+        "no_test_job": 11,
+        "undecided": 19,
+        "merged_red": 0,
+        "all_ran_share": {
+          "pct": 60.7,
+          "pm": 21.9
+        }
+      },
+      {
+        "agent": "claude-code",
+        "n": 150,
+        "all_ran": 76,
+        "some_ran": 3,
+        "none_ran": 6,
+        "no_test_job": 44,
+        "undecided": 21,
+        "merged_red": 3,
+        "all_ran_share": {
+          "pct": 50.7,
+          "pm": 8
+        }
+      },
+      {
+        "agent": "all",
+        "n": 760,
+        "all_ran": 379,
+        "some_ran": 25,
+        "none_ran": 33,
+        "no_test_job": 187,
+        "undecided": 136,
+        "merged_red": 17,
+        "all_ran_share": {
+          "pct": 49.9,
+          "pm": 5.5
+        }
+      }
+    ],
+    "decided": 437,
+    "none_ran_among_decided": {
+      "n": 33,
+      "pct": 7.6,
+      "pm": 3.1
+    },
+    "no_trace": {
+      "n": 220,
+      "pct": 28.9,
+      "pm": 4.5
+    },
+    "undecided_by_reason": {
+      "ran, rest unknown": 9,
+      "quiet log": 115,
+      "logs unavailable": 12
+    },
+    "merged_red": {
+      "n": 17,
+      "pct": 2.2
+    },
+    "repositories": 582,
+    "most_from_one_repository": {
+      "copilot": {
+        "n": 8,
+        "of": 125
+      },
+      "devin": {
+        "n": 5,
+        "of": 150
+      },
+      "jules": {
+        "n": 4,
+        "of": 68
+      },
+      "cursor": {
+        "n": 6,
+        "of": 150
+      },
+      "codex": {
+        "n": 28,
+        "of": 117
+      },
+      "claude-code": {
+        "n": 1,
+        "of": 150
+      }
+    }
+  }
+}

@@ -39,12 +39,17 @@ const decided = is('all ran', 'some ran', 'none ran');
 const pct = (a, b) => (b ? `${((100 * a) / b).toFixed(1)}%` : '-');
 // A share with its 95% interval, repositories as clusters: one repository drawn on many days is not that many
 // independent PRs. Ratio estimator, linearized variance with G/(G-1), normal approximation (rough for small counts).
-const share = (ks, yes) => {
-  if (!ks.length) return '-';
+// shareN is the share as numbers (what reports/YYYY-MM.json carries); share prints the same two numbers.
+const shareN = (ks, yes) => {
+  if (!ks.length) return null;
   const g = new Map(); for (const k of ks) { const c = g.get(k.repo) || [0, 0]; c[0] += yes(k) ? 1 : 0; c[1]++; g.set(k.repo, c); }
   const p = ks.filter(yes).length / ks.length;
   const ss = [...g.values()].reduce((a, [hits, n]) => a + (hits - p * n) ** 2, 0);
-  return `${(100 * p).toFixed(1)}%${g.size > 1 ? ` ±${((196 * Math.sqrt((g.size / (g.size - 1)) * ss)) / ks.length).toFixed(1)}` : ''}`;
+  return { pct: +(100 * p).toFixed(1), pm: g.size > 1 ? +((196 * Math.sqrt((g.size / (g.size - 1)) * ss)) / ks.length).toFixed(1) : null };
+};
+const share = (ks, yes) => {
+  const s = shareN(ks, yes);
+  return s ? `${s.pct.toFixed(1)}%${s.pm === null ? '' : ` ±${s.pm.toFixed(1)}`}` : '-';
 };
 const table = (ks, counted) => {
   const line = (name, xs) => `| ${name} | ${xs.length} | ${xs.filter(is('all ran')).length} | ${xs.filter(is('some ran')).length} | ${xs.filter(is('none ran')).length} | ${xs.filter(is('no test job found')).length} | ${xs.filter(is(...UNDECIDED)).length} | ${xs.filter((k) => k.merged_red).length} | ${share(xs, is('all ran'))} |`;
@@ -120,4 +125,37 @@ const dashed = rows.filter((k) => Object.values(k.evidence).some((e) => e && DAS
 if (DASH.test(L.join('\n')) || dashed) { console.error(`${month}: an en or em dash in the report or in ${dashed} PRs' evidence lines`); process.exit(1); }
 fs.mkdirSync(path.join(HERE, 'reports'), { recursive: true });
 fs.writeFileSync(path.join(HERE, 'reports', `${month}.md`), L.join('\n'));
+
+// The same numbers as data, for a page that must not retype them. Aggregates only, like the report.
+const counts = (agent, xs) => ({
+  agent, n: xs.length, all_ran: xs.filter(is('all ran')).length, some_ran: xs.filter(is('some ran')).length, none_ran: xs.filter(is('none ran')).length,
+  no_test_job: xs.filter(is('no test job found')).length, undecided: xs.filter(is(...UNDECIDED)).length, merged_red: xs.filter((k) => k.merged_red).length,
+  all_ran_share: shareN(xs, is('all ran')),
+});
+const block = (ks) => {
+  const dec = ks.filter(decided); const n = (c) => ks.filter(is(c)).length; const red = ks.filter((k) => k.merged_red).length;
+  return {
+    n: ks.length,
+    rows: [...AGENTS.map(([id]) => counts(id, ks.filter((k) => k.agent === id))), counts('all', ks)],
+    decided: dec.length,
+    none_ran_among_decided: { n: n('none ran'), ...shareN(dec, is('none ran')) },
+    no_trace: { n: n('none ran') + n('no test job found'), ...shareN(ks, is('none ran', 'no test job found')) },
+    undecided_by_reason: Object.fromEntries(UNDECIDED.map((c) => [c, n(c)])),
+    merged_red: { n: red, pct: ks.length ? +((100 * red) / ks.length).toFixed(1) : null },
+  };
+};
+const J = {
+  month,
+  days: { archived: days.length, in_month: inMonth, missing },
+  sample: { seed, per_agent_per_day: perDay },
+  logs: { tried, not_served: lost, by_status: Object.fromEntries(Object.entries(byStatus).filter(([s]) => s !== '200')), prs_left_undecided: blocked, days_with_no_log: gone },
+  agents: AGENTS.map(([id, name]) => ({ id, name })),
+  headline: block(heads),
+  every: {
+    ...block(rows),
+    repositories: new Set(rows.map((k) => k.repo)).size,
+    most_from_one_repository: Object.fromEntries(AGENTS.map(([id]) => { const ks = rows.filter((k) => k.agent === id); return [id, { n: most(ks), of: ks.length }]; })),
+  },
+};
+fs.writeFileSync(path.join(HERE, 'reports', `${month}.json`), `${JSON.stringify(J, null, 2)}\n`);
 console.log(`reports/${month}.md: ${rows.length} PRs over ${days.length} days, ${heads.length} counted once per repository per agent`);
