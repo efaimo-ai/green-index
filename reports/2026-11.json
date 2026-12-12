@@ -317,5 +317,386 @@
         "of": 150
       }
     }
+  },
+  "control": {
+    "sample": {
+      "seed": 20261207,
+      "max_examined_per_repository": 8,
+      "measured_from": "2026-12-12T14:14:50.837Z",
+      "measured_to": "2026-12-12T23:40:58.597Z",
+      "rule": 3
+    },
+    "repositories": {
+      "population": 582,
+      "with_control": 211,
+      "without": {
+        "not_searchable": 3,
+        "no_candidate": 252,
+        "none_passed": 47,
+        "only_commit_marked": 69
+      },
+      "with_commit_marked": 106,
+      "with_both": 37,
+      "stopped_at_limit": 34
+    },
+    "other_ai_in_commits": {
+      "control_prs": 10,
+      "by_tool": {
+        "Antigravity": 2,
+        "an unnamed AI": 2,
+        "opencode": 2,
+        "Factory Droid": 1,
+        "Grok": 1,
+        "Hermes Agent": 1,
+        "Mistral Vibe": 1
+      }
+    },
+    "merged": {
+      "read": 74171,
+      "cut_short": 0,
+      "agent_mark": 49527,
+      "not_a_person": 3491,
+      "opened_by_an_app": 1162,
+      "candidates": 19991,
+      "examined": 875,
+      "agent_mark_by_agent": {
+        "copilot": 2157,
+        "devin": 6772,
+        "jules": 565,
+        "cursor": 7306,
+        "codex": 3862,
+        "claude-code": 28865
+      },
+      "apps_in_three_or_more_repositories": [
+        {
+          "app": "capy-ai",
+          "prs": 600,
+          "repositories": 5
+        },
+        {
+          "app": "meta-muse-ai",
+          "prs": 54,
+          "repositories": 5
+        },
+        {
+          "app": "antigravity-for-github",
+          "prs": 24,
+          "repositories": 3
+        }
+      ],
+      "commit_mark_by_agent": {
+        "copilot": 81,
+        "devin": 19,
+        "jules": 3,
+        "cursor": 50,
+        "codex": 6,
+        "claude-code": 115
+      },
+      "commit_mark": 274,
+      "commits_read": 485
+    },
+    "examined_by_reason": {
+      "kept": 211,
+      "no vitest/jest/pytest for the changed test files": 26,
+      "agent mark in a commit (claude-code)": 115,
+      "agent mark in a commit (devin)": 19,
+      "no test file in diff": 364,
+      "agent mark in a commit (copilot)": 81,
+      "agent mark in a commit (cursor)": 50,
+      "agent mark in a commit (jules)": 3,
+      "agent mark in a commit (codex)": 6
+    },
+    "logs": {
+      "tried": 1491,
+      "not_served": 73,
+      "by_status": {
+        "404": 73
+      }
+    },
+    "unanswered_calls": 0,
+    "unpaired": {
+      "control": {
+        "n": 211,
+        "all_ran": 111,
+        "some_ran": 10,
+        "none_ran": 2,
+        "no_test_job": 40,
+        "undecided": 48,
+        "merged_red": 8,
+        "all_ran_share": {
+          "pct": 52.6,
+          "pm": 6.8
+        },
+        "decided": 123,
+        "none_ran_among_decided": {
+          "n": 2,
+          "pct": 1.6,
+          "pm": 2.2
+        },
+        "no_trace": {
+          "n": 42,
+          "pct": 19.9,
+          "pm": 5.4
+        },
+        "undecided_by_reason": {
+          "ran, rest unknown": 10,
+          "quiet log": 31,
+          "logs unavailable": 7
+        }
+      },
+      "agents_same_repositories": {
+        "n": 212,
+        "all_ran": 118,
+        "some_ran": 5,
+        "none_ran": 5,
+        "no_test_job": 45,
+        "undecided": 39,
+        "merged_red": 7,
+        "all_ran_share": {
+          "pct": 55.7,
+          "pm": 6.7
+        },
+        "decided": 128,
+        "none_ran_among_decided": {
+          "n": 5,
+          "pct": 3.9,
+          "pm": 3.4
+        },
+        "no_trace": {
+          "n": 50,
+          "pct": 23.6,
+          "pm": 5.8
+        },
+        "undecided_by_reason": {
+          "ran, rest unknown": 4,
+          "quiet log": 29,
+          "logs unavailable": 6
+        }
+      },
+      "agents_other_repositories": {
+        "n": 371,
+        "all_ran": 157,
+        "some_ran": 9,
+        "none_ran": 19,
+        "no_test_job": 122,
+        "undecided": 64,
+        "merged_red": 8,
+        "all_ran_share": {
+          "pct": 42.3,
+          "pm": 5
+        },
+        "decided": 185,
+        "none_ran_among_decided": {
+          "n": 19,
+          "pct": 10.3,
+          "pm": 4.4
+        },
+        "no_trace": {
+          "n": 141,
+          "pct": 38,
+          "pm": 4.9
+        },
+        "undecided_by_reason": {
+          "ran, rest unknown": 3,
+          "quiet log": 57,
+          "logs unavailable": 4
+        }
+      },
+      "control_commit_marked": {
+        "n": 106,
+        "all_ran": 52,
+        "some_ran": 7,
+        "none_ran": 5,
+        "no_test_job": 25,
+        "undecided": 17,
+        "merged_red": 0,
+        "all_ran_share": {
+          "pct": 49.1,
+          "pm": 9.6
+        },
+        "decided": 64,
+        "none_ran_among_decided": {
+          "n": 5,
+          "pct": 7.8,
+          "pm": 6.6
+        },
+        "no_trace": {
+          "n": 30,
+          "pct": 28.3,
+          "pm": 8.6
+        },
+        "undecided_by_reason": {
+          "ran, rest unknown": 3,
+          "quiet log": 13,
+          "logs unavailable": 1
+        },
+        "mark_by_agent": {
+          "copilot": 28,
+          "devin": 7,
+          "jules": 2,
+          "cursor": 20,
+          "codex": 3,
+          "claude-code": 46
+        }
+      }
+    },
+    "paired": {
+      "pairs": 212,
+      "repositories": 211,
+      "rows": [
+        {
+          "agent": "copilot",
+          "headline_rows": 101,
+          "pairs": 36,
+          "agent_all_ran": 18,
+          "control_all_ran": 21,
+          "both": 16,
+          "agent_only": 2,
+          "control_only": 5,
+          "neither": 13,
+          "difference": {
+            "points": -8.3,
+            "pm": 14.3
+          }
+        },
+        {
+          "agent": "devin",
+          "headline_rows": 120,
+          "pairs": 42,
+          "agent_all_ran": 20,
+          "control_all_ran": 20,
+          "both": 17,
+          "agent_only": 3,
+          "control_only": 3,
+          "neither": 19,
+          "difference": {
+            "points": 0,
+            "pm": 11.6
+          }
+        },
+        {
+          "agent": "jules",
+          "headline_rows": 42,
+          "pairs": 16,
+          "agent_all_ran": 9,
+          "control_all_ran": 8,
+          "both": 7,
+          "agent_only": 2,
+          "control_only": 1,
+          "neither": 6,
+          "difference": {
+            "points": 6.3,
+            "pm": 21.7
+          }
+        },
+        {
+          "agent": "cursor",
+          "headline_rows": 127,
+          "pairs": 53,
+          "agent_all_ran": 35,
+          "control_all_ran": 30,
+          "both": 30,
+          "agent_only": 5,
+          "control_only": 0,
+          "neither": 18,
+          "difference": {
+            "points": 9.4,
+            "pm": 7.9
+          }
+        },
+        {
+          "agent": "codex",
+          "headline_rows": 43,
+          "pairs": 23,
+          "agent_all_ran": 13,
+          "control_all_ran": 12,
+          "both": 9,
+          "agent_only": 4,
+          "control_only": 3,
+          "neither": 7,
+          "difference": {
+            "points": 4.3,
+            "pm": 23
+          }
+        },
+        {
+          "agent": "claude-code",
+          "headline_rows": 150,
+          "pairs": 42,
+          "agent_all_ran": 23,
+          "control_all_ran": 20,
+          "both": 20,
+          "agent_only": 3,
+          "control_only": 0,
+          "neither": 19,
+          "difference": {
+            "points": 7.1,
+            "pm": 7.9
+          }
+        },
+        {
+          "agent": "all",
+          "headline_rows": 583,
+          "pairs": 212,
+          "agent_all_ran": 118,
+          "control_all_ran": 111,
+          "both": 99,
+          "agent_only": 19,
+          "control_only": 12,
+          "neither": 82,
+          "difference": {
+            "points": 3.3,
+            "pm": 5.1
+          }
+        }
+      ],
+      "classes": {
+        "groups": [
+          "all ran",
+          "some ran",
+          "none ran",
+          "no test job",
+          "undecided"
+        ],
+        "agent_rows_by_control_columns": [
+          [
+            99,
+            4,
+            0,
+            6,
+            9
+          ],
+          [
+            2,
+            3,
+            0,
+            0,
+            0
+          ],
+          [
+            2,
+            1,
+            2,
+            0,
+            0
+          ],
+          [
+            4,
+            0,
+            0,
+            35,
+            6
+          ],
+          [
+            4,
+            2,
+            0,
+            0,
+            33
+          ]
+        ]
+      }
+    },
+    "method": "difference = mean over pairs of (agent PR all ran) minus (control PR all ran), percentage points; 95% interval from linearized variance with repositories as clusters, normal approximation"
   }
 }

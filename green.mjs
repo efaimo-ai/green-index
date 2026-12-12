@@ -8,6 +8,8 @@
 //        yesterday, then the oldest missing day of the last 14, then fail if an older day is missing
 //        [--max-per-hour N] [--search-gap-ms N] [--minutes N] pacing for a shared token; a deadline for the sampling
 //   node green.mjs --recompute [YYYY | YYYY-MM | YYYY-MM-DD]   recompute every stored class from the stored log lines
+//   node green.mjs --control YYYY-MM --cache-dir <dir>         the month's control sample to control/YYYY/MM/: one PR a
+//        [--limit N] [--accept-unanswered]                     person's account opened in each repository the month measured
 //   node green.mjs --self-test                                 offline rule cases, then --recompute over the archive
 //
 // Needs Node 20+ and an authenticated `gh` (GH_TOKEN in Actions): GitHub serves job logs only to an authenticated caller.
@@ -89,6 +91,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MAX_PER_HOUR = Number(arg('--max-per-hour', 0));     // 0: no pacing beyond the rate-limit watch
 const SEARCH_GAP = Number(arg('--search-gap-ms', 2200));   // the search API allows 30 a minute
 let CACHE = null; const calls = { core: 0, search: 0 }; let lastSearch = 0, lastCore = 0;
+// The control run takes hours on a shared token: it waits out a rate limit or an outage however long, asks again later
+// for what a server error left unanswered instead of caching it, and counts those calls.
+let PATIENT = false, unanswered = 0;
 let searchLock = Promise.resolve(), coreLock = Promise.resolve();
 const key = (s) => crypto.createHash('sha1').update(s).digest('hex');
 
@@ -115,13 +120,27 @@ async function ghRaw(url, extra = []) {
     } catch (e) {
       const err = String(e.stderr || e.message);
       const m = err.match(/HTTP (\d{3})/); const status = m ? +m[1] : 0;
-      if ((status === 403 && /rate limit/i.test(err)) || status === 429) { await sleep(60_000 * (attempt + 1)); if (attempt < 6) continue; }
-      if ((status >= 500 || status === 0) && attempt < 3) { await sleep(5_000); continue; }
+      if ((status === 403 && /rate limit/i.test(err)) || status === 429) {
+        if (PATIENT) { await waitLimit(kind); attempt--; continue; }
+        await sleep(60_000 * (attempt + 1)); if (attempt < 6) continue;
+      }
+      if ((status >= 500 || status === 0) && attempt < (PATIENT ? 8 : 3)) { await sleep(PATIENT ? 15_000 : 5_000); continue; }
+      // no HTTP answer and rate_limit silent too: this machine is offline, which is not an answer about the URL
+      if (PATIENT && status === 0 && !(await limits())) { log('no answer from GitHub at all: waiting 60s'); await sleep(60_000); attempt = -1; continue; }
+      if (status === 0 || status >= 500) unanswered++;
       return { status: status || -1, body: null };
     }
   }
 }
-const coreLeft = () => run('gh', ['api', '-X', 'GET', 'rate_limit'], { windowsHide: true }).then((r) => JSON.parse(r.stdout).resources.core, () => null);
+const limits = () => run('gh', ['api', '-X', 'GET', 'rate_limit'], { windowsHide: true }).then((r) => JSON.parse(r.stdout).resources, () => null);
+const coreLeft = () => limits().then((r) => r && r.core);
+// A primary limit says when it reopens; a secondary one does not, so that one is tried again after a minute.
+async function waitLimit(kind) {
+  const lim = (await limits())?.[kind];
+  const wait = lim && !lim.remaining ? lim.reset * 1000 - Date.now() + 5000 : 60_000;
+  log(`rate limit (${kind}): waiting ${Math.round(wait / 1000)}s`);
+  await sleep(Math.max(wait, 5000));
+}
 async function watchRate() {
   const core = await coreLeft();
   if (!core) return;
@@ -133,7 +152,7 @@ async function api(url, keep = (x) => x) {
   if (fs.existsSync(f)) return JSON.parse(fs.readFileSync(f, 'utf8'));
   const r = await ghRaw(url);
   const out = { status: r.status, body: r.body ? keep(JSON.parse(r.body.toString('utf8'))) : null };
-  fs.writeFileSync(f, JSON.stringify(out));
+  if (!(PATIENT && (r.status <= 0 || r.status >= 500))) fs.writeFileSync(f, JSON.stringify(out));
   return out;
 }
 // Job log as text; cached gzipped. Returns { status, text }.
@@ -143,11 +162,12 @@ async function jobLog(o, r, id) {
   if (fs.existsSync(base + '.status')) return { status: +fs.readFileSync(base + '.status', 'utf8'), text: null };
   // logs carry ANSI colour codes; gh refuses to print them without this flag (they only go to a buffer here)
   const res = await ghRaw(`repos/${o}/${r}/actions/jobs/${id}/logs`, ['--allow-escape-sequences']);
-  if (res.status !== 200) { if (res.status > 0) fs.writeFileSync(base + '.status', String(res.status)); return { status: res.status, text: null }; }
+  if (res.status !== 200) { if (res.status > 0 && !(PATIENT && res.status >= 500)) fs.writeFileSync(base + '.status', String(res.status)); return { status: res.status, text: null }; }
   fs.writeFileSync(base + '.gz', zlib.gzipSync(res.body));
   return { status: 200, text: res.body.toString('utf8') };
 }
-const log = (...m) => console.error(new Date().toISOString().slice(11, 19), ...m);
+let LOGFILE = null; // the control run also appends its progress here, for whoever looks in on a detached process
+const log = (...m) => { const t = new Date().toISOString(); console.error(t.slice(11, 19), ...m); if (LOGFILE) fs.appendFileSync(LOGFILE, `${t.slice(0, 19)}Z ${m.join(' ')}\n`); };
 
 // ---------- sampling frame: one UTC day ----------
 let DAY = null, WINDOW = null;
@@ -413,9 +433,14 @@ async function examine(agent, c) {
     out.identified_by = BOT[iss.body.login] ? 'author' : APP[iss.body.app] ? `app ${iss.body.app}` : 'footer';
   }
   if (who !== agent.id) return { ...out, reason: `not this agent (${who || 'none'})` };
+  return measure(out, o, r, c.number);
+}
+// The keep rule and the reading of CI at the head commit. The agent sample and the control sample both come through
+// here, so a control PR is kept and classed by the code that keeps and classes an agent's.
+async function measure(out, o, r, number) {
   const files = [];
   for (let page = 1; page <= 3; page++) {
-    const res = await api(`repos/${o}/${r}/pulls/${c.number}/files?per_page=100&page=${page}`, (j) => j.map((f) => ({ filename: f.filename, status: f.status, changes: f.changes })));
+    const res = await api(`repos/${o}/${r}/pulls/${number}/files?per_page=100&page=${page}`, (j) => j.map((f) => ({ filename: f.filename, status: f.status, changes: f.changes })));
     if (res.status !== 200) return { ...out, reason: `files http ${res.status}` };
     files.push(...res.body);
     if (res.body.length < 100) break;
@@ -426,7 +451,7 @@ async function examine(agent, c) {
   const pyC = changed.filter((f) => PYTEST_FILE.test(f));
   if (!jsC.length && !pyC.length) return { ...out, reason: 'no test file in diff' };
 
-  const pr = await api(`repos/${o}/${r}/pulls/${c.number}`, (j) => ({ base: j.base?.sha, head: j.head?.sha, merged_at: j.merged_at }));
+  const pr = await api(`repos/${o}/${r}/pulls/${number}`, (j) => ({ base: j.base?.sha, head: j.head?.sha, merged_at: j.merged_at }));
   if (pr.status !== 200) return { ...out, reason: `pull http ${pr.status}` };
   const { base: ref, head, merged_at } = pr.body;
   const tree = await api(`repos/${o}/${r}/git/trees/${ref}?recursive=1`, (j) => ({ truncated: j.truncated, cfgs: (j.tree || []).filter((t) => t.type === 'blob' && CFG.test(t.path)).map((t) => t.path) }));
@@ -533,19 +558,23 @@ function archivedDays(prefix = '') {
   }
   return out.sort();
 }
-// One day's rows against its kept lines and its day.json: [rows, failures].
-function recomputeDay(day, meta = JSON.parse(fs.readFileSync(path.join(dayDir(day), 'day.json'), 'utf8'))) {
-  const rows = readJsonl(path.join(dayDir(day), 'prs.jsonl'));
-  const kept = new Map(zlib.gunzipSync(fs.readFileSync(path.join(dayDir(day), 'lines.jsonl.gz'))).toString('utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).map((k) => [`${k.repo}#${k.pr}`, k]));
+// One day's rows against its kept lines and its day.json: [rows, failures]. A control month is checked the same way,
+// from its own folder and its run.json.
+function recomputeDay(day, meta = JSON.parse(fs.readFileSync(path.join(dayDir(day), 'day.json'), 'utf8')), dir = dayDir(day)) {
+  const rows = readJsonl(path.join(dir, 'prs.jsonl'));
+  const kept = new Map(zlib.gunzipSync(fs.readFileSync(path.join(dir, 'lines.jsonl.gz'))).toString('utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).map((k) => [`${k.repo}#${k.pr}`, k]));
   let bad = 0;
   const fail = (m) => { bad++; console.error(`recompute FAIL ${day} ${m}`); };
   for (const row of rows) {
     const k = kept.get(`${row.repo}#${row.pr}`);
     const diffs = k ? recomputePr(row, k) : ['no stored lines'];
     if (diffs.length) fail(`${row.agent} ${row.repo}#${row.pr}: ${diffs.join(', ')}`);
+    // a control row's group follows its commit mark, and the stored text must still be that agent's under the rule
+    if ((row.agent === 'control-marked') !== !!row.mark || markOf(row.mark?.match) !== (row.mark?.agent ?? null)) fail(`${row.agent} ${row.repo}#${row.pr}: commit mark ${JSON.stringify(row.mark?.match)} is not ${row.mark?.agent}'s, or the row is in the wrong group`);
+    for (const [tool, text] of row.other_ai || []) if (!OTHER_AI.find(([t, re]) => t === tool && re.test(text))) fail(`${row.agent} ${row.repo}#${row.pr}: other_ai ${JSON.stringify(text)} is not ${tool}'s under the list`);
   }
   // a row lost from prs.jsonl leaves every other row valid: count them against what the run kept
-  for (const [a, { kept: n }] of Object.entries(meta.agents)) { const got = rows.filter((r) => r.agent === a).length; if (got !== n) fail(`${a}: ${got} rows in prs.jsonl, day.json kept ${n}`); }
+  for (const [a, { kept: n }] of Object.entries(meta.agents)) { const got = rows.filter((r) => r.agent === a).length; if (got !== n) fail(`${a}: ${got} rows in prs.jsonl, ${dir === dayDir(day) ? 'day.json' : 'run.json'} kept ${n}`); }
   return [rows.length, bad];
 }
 // Every stored PR of the matching days; nothing to compare is a failure, not a pass.
@@ -555,7 +584,253 @@ function recompute(prefix = '') {
   for (const day of days) { const [n, b] = recomputeDay(day); prs += n; bad += b; }
   if (!prs) { console.error(`recompute FAIL: no archived PR matches "${prefix}"`); return false; }
   console.log(`recompute: ${prs - bad}/${prs} PRs over ${days.length} days give the stored class, file status and evidence`);
+  for (const month of controlMonths(prefix)) { // the control sample of a month that has one, pilot or whole
+    const dir = controlDir(month);
+    const [n, b] = recomputeDay(`control ${month}`, JSON.parse(fs.readFileSync(path.join(dir, 'run.json'), 'utf8')), dir);
+    if (!n) console.error(`recompute FAIL control ${month}: a run.json and no PR`);
+    console.log(`recompute: control ${month}: ${n - b}/${n} PRs give the stored class, file status and evidence`);
+    bad += b + !n;
+  }
   return !bad;
+}
+
+// ---------- control: one PR opened by a person's account in each repository the month measured ----------
+// The first question about the index is what the same repositories do with PRs no agent opened. For each repository
+// behind the month's headline rows, the PRs merged that month whose author is a person's account, that no GitHub App
+// opened and whose body carries none of the six agents' marks are put in seeded order (sha-1 of seed, month,
+// `control`, repository and PR number) and at most MAX_CONTROL are examined. The first to pass measure()'s keep rule
+// with no agent's mark in any of its commits is the repository's control PR. The first to pass it with such a mark is
+// kept beside it as `control-marked`: not a drawn sample, it exists only where the walk met one. The person may have
+// used an AI tool: this says who opened the PR and what its commits name, not who wrote the code.
+const CONTROL = path.join(HERE, 'control');
+const MAX_CONTROL = 8; // control candidates examined per repository at most
+// 1 read a PR's author, app and body only (21 of 50 control PRs had a marked commit). 2 reads the commits of a PR that
+// passes the keep rule. 3 adds the commit shapes 2 missed (2 of its 213 control PRs named Cursor and Codex), Copilot
+// Autofix, the 250-commit cap and `other_ai`.
+const CONTROL_RULE = 3;
+const controlDir = (month) => path.join(CONTROL, ...month.split('-'));
+function controlMonths(prefix = '') {
+  if (!fs.existsSync(CONTROL)) return [];
+  const out = [];
+  for (const y of fs.readdirSync(CONTROL)) for (const m of fs.readdirSync(path.join(CONTROL, y))) if (`${y}-${m}`.startsWith(prefix) && fs.existsSync(path.join(CONTROL, y, m, 'run.json'))) out.push(`${y}-${m}`);
+  return out.sort();
+}
+// report.mjs keeps one headline row per repository per agent, so the repositories behind those rows are every
+// repository the month's archive measured (report.mjs fails if a headline row's repository is not in the control's
+// frame). Seeded order, so a run cut short with --limit took a random part. No repository is an error, not a sample.
+function population(month) {
+  const repos = [...new Set(archivedDays(month).flatMap((d) => readJsonl(path.join(dayDir(d), 'prs.jsonl'))).map((k) => k.repo))];
+  if (!repos.length) throw new Error(`control ${month}: no archived PR, so no repository to match`);
+  const at = (repo) => key(`${SEED}:${month}:control:${repo}`);
+  return repos.sort((a, b) => (at(a) < at(b) ? -1 : 1));
+}
+// Why a merged PR cannot be a control PR, or null. An agent's mark is looked for first and more widely than identify()
+// does: what the agents' searches match (AGENTS[].is) counts too, so a PR that links a Codex task or a Cursor run is
+// left out even where the attribution rule would not call it that agent's.
+const marked = (it) => identify(it) || AGENTS.find((a) => a.is({ user: { login: it.login }, app: it.app, body: it.body }))?.id || null;
+function controlDrop(it) {
+  const who = marked(it);
+  if (who) return `agent mark (${who})`;
+  if (it.type !== 'User') return `author is not a person's account (${it.type || 'unknown'})`;
+  return it.app ? `opened by an app (${it.app})` : null; // the app is named: a seventh agent would show up here
+}
+// An agent's mark in a commit: the agent as its author, its committer or a co-author, or a trailer the agent's tool
+// writes at the start of a line. It is read from who the commit names, never from its prose: a message that says
+// "claude" or links a Codex task is a person's commit. Wider than the PR rule on purpose, as marked() is: Copilot in
+// an editor, Copilot Autofix and the Codex CLI sign commits too, and a PR with any is not one without an agent's mark.
+// The shapes are the ones seen: every commit answer of a month is swept for the six names before a shape is trusted
+// to be missing (the 481 of 2026-11 gave the Cursor and Codex identities with a sandbox's address, Autofix under the
+// code scanning bot's address, the two session trailers, and a co-author trailer behind an escaped line break).
+const COMMIT_WHO = [
+  ['copilot', /copilot-swe-agent\[bot\]|\+Copilot@users\.noreply\.github\.com|\bCopilot Autofix\b/],
+  ['devin', /devin-ai-integration\[bot\]/],
+  ['jules', /google-labs-jules\[bot\]/],
+  ['cursor', /<(cursoragent|cursor)@cursor\.com>|\bcursor\[bot\]/],
+  ['codex', /chatgpt-codex-connector\[bot\]|<(noreply|codex)@openai\.com>|\bcodex <codex@/i], // the last: the git name Codex with the address a sandbox gave it
+  ['claude-code', /<noreply@anthropic\.com>|\bclaude\[bot\]/],
+];
+const COMMIT_FOOT = [ // matched up to the link's host or the trailer's name: what follows can name a session
+  ['copilot', /^Copilot-Session: /],
+  ['devin', /^Generated with \[Devin\]\(https:\/\/(app\.)?devin\.ai\b/],
+  ['codex', /^Codex-Session: /],
+  ['claude-code', /^(🤖\s*)?Generated with \[Claude Code\]\(https:\/\/claude\.(ai|com)\/|^Claude-Session: https:\/\/claude\.ai\/code\//],
+];
+// AI coding tools outside the six that a commit can name. A PR that names one stays a control PR (the control is
+// defined by the six); its row says so in `other_ai` and the report counts them. Not every tool: the ones seen.
+const OTHER_AI = [
+  ['Factory Droid', /factory-droid\[bot\]/],
+  ['Antigravity', /<antigravity@google\.com>/],
+  ['opencode', /\bopencode\b/i],
+  ['Grok', /\bgrok-?bot\b/i],
+  ['Mistral Vibe', /<vibe@mistral\.ai>/],
+  ['Hermes Agent', /\bHermes Agent </],
+  ['an unnamed AI', /^Assisted-by: (Generative )?AI\b/i],
+];
+// [tool, the text that decided] for each such tool a PR's commits name: author, committer and the kept trailer lines.
+function otherAi(commits) {
+  const out = [];
+  for (const [tool, re] of OTHER_AI) for (const c of commits) { const m = [c.author, c.committer, ...c.lines].map((s) => s.match(re)).find(Boolean); if (m) { out.push([tool, m[0]]); break; } }
+  return out;
+}
+const markOf = (text) => [...COMMIT_WHO, ...COMMIT_FOOT].find(([, re]) => re.test(text || ''))?.[0] || null;
+// [agent, the text that decided] for one commit, or null. Only that text is archived: it is the agent's, not a person's.
+function commitMark(c) {
+  // a co-author trailer counts wherever it sits in a kept line: some tools write the message with escaped line breaks
+  for (const s of [c.author, c.committer, ...c.lines.filter((l) => /co-authored-by:/i.test(l))]) for (const [id, re] of COMMIT_WHO) { const m = s.match(re); if (m) return [id, m[0]]; }
+  for (const l of c.lines) for (const [id, re] of COMMIT_FOOT) { const m = l.match(re); if (m) return [id, m[0]]; }
+  return null;
+}
+// The agent most of a PR's marked commits name (AGENTS order on a tie), in how many of them, and the text that decided.
+function commitsMark(commits) {
+  const hits = commits.map(commitMark).filter(Boolean);
+  if (!hits.length) return null;
+  const n = (id) => hits.filter(([a]) => a === id).length;
+  const agent = AGENTS.map((a) => a.id).sort((a, b) => n(b) - n(a))[0];
+  return { agent, commits: n(agent), of: commits.length, match: hits.find(([a]) => a === agent)[1] };
+}
+// The cache keeps who each commit names and its trailer lines, nothing else of the message.
+const slimCommits = (j) => j.map((c) => ({
+  author: `${c.author?.login || ''} ${c.commit?.author?.name || ''} <${c.commit?.author?.email || ''}>`,
+  committer: `${c.committer?.login || ''} ${c.commit?.committer?.name || ''} <${c.commit?.committer?.email || ''}>`,
+  lines: (c.commit?.message || '').split('\n').map((l) => l.trim()).filter((l) => /-by:|generated with \[|^[\w-]+-session:/i.test(l)),
+}));
+// A PR's commits as GitHub lists them: 250 at most, so a PR with that many has more that were not read.
+const COMMITS_CAP = 250;
+async function prCommits(o, r, number, get = api) { // get: the self-test pages without GitHub
+  const commits = [];
+  for (let page = 1; page <= 3; page++) {
+    const res = await get(`repos/${o}/${r}/pulls/${number}/commits?per_page=100&page=${page}`, slimCommits);
+    if (res.status !== 200) return { status: res.status, commits };
+    commits.push(...res.body);
+    if (res.body.length < 100) break;
+  }
+  return { status: 200, commits };
+}
+// Bodies are most of a search answer and only one that carries a mark is read again, so the cache keeps those alone.
+const slimControl = (j) => ({ total_count: j.total_count, items: (j.items || []).map((it) => {
+  const x = { number: it.number, login: it.user?.login, type: it.user?.type, app: it.performed_via_github_app?.slug || null, body: it.body || '', merged_at: it.pull_request?.merged_at };
+  return marked(x) ? x : { ...x, body: '' };
+}) });
+// The PRs a repository merged in the range, as far as the search serves them: 1,000 results a query. With `split`, a
+// range busier than that comes back without items so the caller can read it in smaller ranges.
+async function mergedIn(repo, range, split) {
+  const items = [];
+  for (let page = 1; ; page++) {
+    const res = await api(searchUrl(`repo:${repo} is:pr is:merged merged:${range}`, page), slimControl);
+    if (res.status !== 200) return { status: res.status, total: 0, items };
+    const total = res.body.total_count;
+    if (split && total > 1000) return { status: 200, total, items: null };
+    items.push(...res.body.items);
+    if (page === 10 || res.body.items.length < 100 || items.length >= total) return { status: 200, total, items };
+  }
+}
+async function controlRepo(repo, month, io = { mergedIn, measure, prCommits }) { // io: the three that read GitHub, so the self-test walks without it
+  const [o, r] = repo.split('/'); const t0 = Date.now(); const c0 = { ...calls }; const u0 = unanswered;
+  const [y, m] = month.split('-'); const last = new Date(Date.UTC(+y, +m, 0)).getUTCDate();
+  const range = (a, b) => `${month}-${String(a).padStart(2, '0')}T00:00:00Z..${month}-${String(b).padStart(2, '0')}T23:59:59Z`;
+  let got = await io.mergedIn(repo, range(1, last), true);
+  if (got.status === 200 && !got.items) { // more than 1,000 merged in the month: day by day; a day busier still is cut short (read < merged)
+    const days = []; for (let d = 1; d <= last; d++) days.push(await io.mergedIn(repo, range(d, d)));
+    got = { status: days.find((x) => x.status !== 200)?.status || 200, total: got.total, items: days.flatMap((x) => x.items) };
+  }
+  const [from, to] = range(1, last).split('..');
+  const seen = new Map(); // by number: the pages of a search can overlap
+  for (const it of got.items) if (it.merged_at >= from && it.merged_at <= to) seen.set(it.number, it);
+  const excluded = {}; const eligible = [];
+  for (const it of seen.values()) { const why = controlDrop(it); if (why) excluded[why] = (excluded[why] || 0) + 1; else eligible.push(it); }
+  const at = (it) => key(`${SEED}:${month}:control:${repo}#${it.number}`);
+  eligible.sort((a, b) => (at(a) < at(b) ? -1 : 1));
+  const cands = []; let kept = null, marked = null;
+  for (const [draw, it] of eligible.slice(0, MAX_CONTROL).entries()) {
+    let res;
+    try { res = await io.measure({ agent: 'control', repo, pr: it.number }, o, r, it.number); } catch (e) { res = { reason: `error ${String(e.message).slice(0, 60)}` }; }
+    if (res.reason === 'kept') { // it passed the rule: now its commits. One that cannot be read clean is no control PR.
+      const cm = await io.prCommits(o, r, it.number); const mark = commitsMark(cm.commits); const other = otherAi(cm.commits);
+      if (cm.status !== 200) res = { reason: `commits http ${cm.status}` };
+      else if (!cm.commits.length) res = { reason: 'no commit listed' };
+      else if (!mark && cm.commits.length >= COMMITS_CAP) res = { reason: `commits cut short at ${COMMITS_CAP}` }; // the ones not listed could carry a mark
+      else res = { ...res, commits: cm.commits.length, ...(mark && { mark }), ...(other.length && { other_ai: other }) };
+    }
+    cands.push({ agent: 'control', draw, repo, pr: it.number, reason: res.mark ? `agent mark in a commit (${res.mark.agent})` : res.reason });
+    if (res.mark) marked ||= { month, draw, ...res, agent: 'control-marked' }; // the walk goes on: it counts among the MAX_CONTROL
+    else if (res.reason === 'kept') { kept = { month, draw, ...res }; break; }
+  }
+  return {
+    rule: CONTROL_RULE,
+    frame: {
+      repo, search: got.status, merged: got.total, read: seen.size, excluded, eligible: eligible.length, examined: cands.length, kept: kept ? kept.pr : null, marked: marked ? marked.pr : null,
+      calls: { core: calls.core - c0.core, search: calls.search - c0.search }, unanswered: unanswered - u0, seconds: Math.round((Date.now() - t0) / 1000), at: new Date().toISOString(),
+    },
+    cands, kept, marked,
+  };
+}
+// One month. Each finished repository leaves a file in the cache folder, so a run that stopped (or was cut with
+// --limit) goes on from there, and a repository whose calls went unanswered is left for the next run unless
+// --accept-unanswered. The archive is written from every finished repository; run.json is written last and says
+// whether that is all of them. Nothing kept is a failure, as for a day.
+async function controlRun(month) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month || '')) { console.error(`bad --control ${month}`); process.exit(2); }
+  const [y, m] = month.split('-');
+  if (Date.UTC(+y, +m, 1) > Date.now()) { console.error(`${month} has not ended in UTC`); process.exit(2); }
+  const repos = population(month);
+  const part = repos.slice(0, Number(arg('--limit', 0)) || repos.length);
+  CACHE = arg('--cache-dir') || path.join(os.tmpdir(), 'green-index-cache');
+  const state = path.join(CACHE, 'control', month);
+  for (const d of ['api', 'logs', path.join('control', month)]) fs.mkdirSync(path.join(CACHE, d), { recursive: true });
+  const pidFile = path.join(state, 'run.pid');
+  const other = fs.existsSync(pidFile) ? +fs.readFileSync(pidFile, 'utf8') : 0;
+  if (other) { let alive = true; try { process.kill(other, 0); } catch { alive = false; } if (alive) { console.error(`control ${month}: process ${other} is already running it (${pidFile})`); process.exit(2); } }
+  fs.writeFileSync(pidFile, String(process.pid));
+  PATIENT = true; LOGFILE = path.join(state, 'progress.log');
+  const file = (repo) => path.join(state, key(repo) + '.json');
+  const saved = (repo) => (fs.existsSync(file(repo)) ? JSON.parse(fs.readFileSync(file(repo), 'utf8')) : null);
+  const todo = part.filter((repo) => saved(repo)?.rule !== CONTROL_RULE); // one finished under an earlier rule is walked again, over the answers the cache holds
+  log(`control ${month}: pid ${process.pid}, rule ${CONTROL_RULE}, ${repos.length} repositories, ${part.length - todo.length} of ${part.length} done before, ${todo.length} to do`);
+  const open = [];
+  for (const [i, repo] of todo.entries()) {
+    const before = saved(repo)?.frame;
+    const res = await controlRepo(repo, month); const f = res.frame;
+    if (f.unanswered && !args.includes('--accept-unanswered')) { open.push(repo); log(`${i + 1}/${todo.length} ${repo}: ${f.unanswered} calls got no answer, left for the next run`); continue; }
+    log(`${i + 1}/${todo.length} ${repo}: ${res.kept ? res.kept.class : 'none kept'}${res.marked ? `, a ${res.marked.mark.agent} mark in a commit` : ''}, ${f.examined} examined of ${f.eligible} eligible of ${f.read} merged, ${f.calls.core} core and ${f.calls.search} search calls, ${f.seconds}s`);
+    // the earlier walk's calls and time are part of what this answer cost, and its day is when most of the logs were read
+    if (before) { f.calls.core += before.calls.core; f.calls.search += before.calls.search; f.seconds += before.seconds; f.since = before.since || before.at; }
+    fs.writeFileSync(file(repo), JSON.stringify(res));
+  }
+  fs.rmSync(pidFile, { force: true });
+
+  const done = repos.map(saved).filter((d) => d?.rule === CONTROL_RULE);
+  const kept = done.filter((d) => d.kept).map((d) => d.kept); const marked = done.filter((d) => d.marked).map((d) => d.marked); const cands = done.flatMap((d) => d.cands);
+  const rows = [...kept, ...marked];
+  const dir = controlDir(month);
+  fs.rmSync(path.join(dir, 'run.json'), { force: true }); // written last: until then the folder is not an archive
+  if (!kept.length) { console.error(`control ${month}: nothing kept from ${cands.length} candidates in ${done.length} repositories: treat as a failure`); process.exit(1); }
+  const lines = rows.map((k) => ({ repo: k.repo, pr: k.pr, jobs: k.read }));
+  const logStatus = {};
+  for (const k of rows) for (const j of k.read) logStatus[j.status] = (logStatus[j.status] || 0) + 1;
+  for (const k of rows) delete k.read;
+  const tried = Object.values(logStatus).reduce((a, b) => a + b, 0);
+  const sum = (f) => done.reduce((a, d) => a + f(d.frame), 0);
+  const run = {
+    month, measured_from: done.map((d) => d.frame.since || d.frame.at).sort()[0], measured_to: done.map((d) => d.frame.at).sort().at(-1), seconds: sum((f) => f.seconds), complete: done.length === repos.length,
+    sample: { seed: SEED, max_examine: MAX_CONTROL, max_logs: MAX_LOGS, rule: CONTROL_RULE },
+    repositories: { population: repos.length, done: done.length, kept: kept.length, commit_marked: marked.length },
+    api_calls: { core: sum((f) => f.calls.core), search: sum((f) => f.calls.search), unanswered: sum((f) => f.unanswered) },
+    logs: { tried, by_status: logStatus, all_gone: tried > 0 && !logStatus[200] },
+    agents: { control: { examined: cands.length, kept: kept.length }, 'control-marked': { kept: marked.length } }, // the shape recomputeDay counts rows against
+    frame: done.map((d) => d.frame),
+  };
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'prs.jsonl'), rows.map((k) => JSON.stringify(k)).join('\n') + '\n');
+  fs.writeFileSync(path.join(dir, 'candidates.jsonl'), cands.map((k) => JSON.stringify(k)).join('\n') + '\n');
+  fs.writeFileSync(path.join(dir, 'lines.jsonl.gz'), zlib.gzipSync(lines.map((k) => JSON.stringify(k)).join('\n') + '\n', { level: 9 }));
+  const [n, bad] = recomputeDay(`control ${month}`, run, dir);
+  if (bad) { console.error(`control ${month}: ${bad} failures over ${n} rows: no run.json written`); process.exit(1); }
+  fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify(run, null, 1) + '\n');
+  const by = kept.reduce((a, k) => ((a[k.class] = (a[k.class] || 0) + 1), a), {});
+  console.log(`recompute: ${n}/${n} control PRs of ${month} give the stored class, file status and evidence`);
+  log(`control ${month}: ${done.length} of ${repos.length} repositories done, ${kept.length} with a control PR (${Object.entries(by).map(([c, v]) => `${c} ${v}`).join(', ')}), ${marked.length} with a PR that passed the rule and has an agent's mark in a commit, ${cands.length} candidates examined, ${run.api_calls.core} core and ${run.api_calls.search} search calls`);
+  if (!run.complete) log(`control ${month}: not complete${open.length ? ` (${open.length} repositories had calls without an answer)` : ''}: run.json says so and report.mjs leaves the control out`);
+  if (open.length) process.exitCode = 1;
 }
 
 // ---------- self-test of the offline parts: each case must be able to fail ----------
@@ -628,6 +903,50 @@ function selfTest() {
   ok(f3.row.class === 'no test job found' && f3.kept === 1 && !recomputePr(f3.row, { jobs: f3.read }).length, 'a job with no runner keeps its step command, which changes nothing');
   ok(recomputePr({ ...f1.row, merged_red: true }, { jobs: f1.read }).join() === 'merged_red', 'merged_red must follow the test jobs');
   ok(missingDays(['2026-11-01', '2026-11-03'], '2026-11-05').join() === '2026-11-02,2026-11-04,2026-11-05' && !missingDays([], '2026-11-05').length, 'missing days run from the first archived day to yesterday');
+  // the control sample: who cannot be a control PR, an empty month, and its archive recomputed the way a day's is
+  const P = (x) => controlDrop({ login: 'someone', type: 'User', app: null, body: 'Fix the parser.', ...x });
+  ok(P({}) === null && /not a person/.test(P({ login: 'dependabot[bot]', type: 'Bot' })) && /not a person/.test(P({ type: undefined })) && P({ app: 'some-ci-app' }) === 'opened by an app (some-ci-app)', 'control: a person\'s account passes; a bot author or an app that opened the PR does not');
+  ok([{ login: 'Copilot', type: 'Bot' }, { app: 'copilot-swe-agent' }, { app: 'chatgpt-codex-connector' }, { body: 'Fix.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)' }, { body: 'From https://cursor.com/background-agent?bcId=1' }, { body: 'Applied from https://chatgpt.com/codex/tasks/task_e_1' }].every((x) => /^agent mark/.test(P(x))), 'control: each agent\'s mark keeps a PR out, on a person\'s account too');
+  let empty = ''; try { population('1999-01'); } catch (e) { empty = e.message; }
+  ok(/no archived PR/.test(empty), 'control: a month with no archived PR is an error, not an empty population');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'green-control-'));
+  const put = (rows, jobs) => { fs.writeFileSync(path.join(tmp, 'prs.jsonl'), rows.map((k) => JSON.stringify(k)).join('\n') + '\n'); fs.writeFileSync(path.join(tmp, 'lines.jsonl.gz'), zlib.gzipSync(JSON.stringify({ repo: 'o/r', pr: 1, jobs }) + '\n')); };
+  const quiet = (fn) => { const e = console.error; console.error = () => {}; try { return fn(); } finally { console.error = e; } }; // the failures here are the point
+  const rc = (rows, jobs, group = 'control') => { put(rows, jobs); return quiet(() => recomputeDay('control self-test', { agents: { [group]: { kept: 1 } } }, tmp)).join(); };
+  const crow = { ...f1.row, agent: 'control', repo: 'o/r', pr: 1 };
+  const got = [rc([crow], f1.read), rc([crow], without('test_p.py').jobs), rc([], f1.read)].join(' ');
+  ok(got === '1,0 1,1 0,1', `control: its archive recomputes from its kept lines; one line less, or its row lost, fails (${got})`);
+  const mrow = { ...crow, agent: 'control-marked', mark: { agent: 'claude-code', commits: 1, of: 2, match: '<noreply@anthropic.com>' } };
+  const gotM = [rc([mrow], f1.read, 'control-marked'), rc([{ ...mrow, mark: { ...mrow.mark, match: '<someone@example.com>' } }], f1.read, 'control-marked'), rc([{ ...mrow, mark: { ...mrow.mark, agent: 'devin' } }], f1.read, 'control-marked'), rc([{ ...crow, mark: mrow.mark }], f1.read)].join(' ');
+  const noted = [['Antigravity', '<antigravity@google.com>']];
+  const gotO = [rc([{ ...crow, other_ai: noted }], f1.read), rc([{ ...crow, other_ai: [['Antigravity', '<someone@example.com>']] }], f1.read), rc([{ ...crow, other_ai: [['Some Tool', '<antigravity@google.com>']] }], f1.read)].join(' ');
+  fs.rmSync(tmp, { recursive: true, force: true });
+  ok(gotO === '1,0 1,1 1,1', `control: a row's other_ai recomputes; a text that is not that tool's, or a tool off the list, fails (${gotO})`);
+  ok(gotM === '1,0 1,1 1,1 1,1', `control: a commit-marked row recomputes; a text that is no agent's, another agent's name, or a mark on a control row fails (${gotM})`);
+  // a commit's mark: each agent as GitHub shows it in a commit, and a person's commit that only talks about one
+  const person = { author: 'someone Some One <someone@example.com>', committer: 'web-flow GitHub <noreply@github.com>', lines: [] };
+  const C = (...xs) => commitsMark(xs.map((x) => ({ ...person, ...x })));
+  const jules = 'google-labs-jules[bot] google-labs-jules[bot] <161369871+google-labs-jules[bot]@users.noreply.github.com>';
+  const seen = {
+    copilot: [{ author: 'Copilot copilot-swe-agent[bot] <198982749+Copilot@users.noreply.github.com>' }, { lines: ['Co-authored-by: Copilot <175728472+Copilot@users.noreply.github.com>'] },
+      { lines: ['Co-authored-by: Copilot Autofix powered by AI <62310815+github-advanced-security[bot]@users.noreply.github.com>'] }, { lines: ['Copilot-Session: 00000000-0000-4000-8000-000000000000'] },
+      { lines: ['Fix the layer matcher.\\n\\nCo-authored-by: Copilot <175728472+Copilot@users.noreply.github.com>'] }], // the last: a message written with escaped line breaks
+    devin: [{ lines: ['Co-Authored-By: Devin AI <158243242+devin-ai-integration[bot]@users.noreply.github.com>'] }, { lines: ['Generated with [Devin](https://devin.ai)'] }],
+    jules: [{ author: jules, committer: jules }],
+    cursor: [{ lines: ['Co-authored-by: Cursor <cursoragent@cursor.com>'] }, { author: 'cursoragent Cursor Agent <cursoragent@cursor.com>' }, { author: ' Cursor Agent <cursor@cursor.com>', committer: ' Cursor Agent <cursor@cursor.com>' }],
+    codex: [{ lines: ['Co-authored-by: Codex <noreply@openai.com>'] }, { lines: ['Co-authored-by: chatgpt-codex-connector[bot] <199175422+chatgpt-codex-connector[bot]@users.noreply.github.com>'] },
+      { author: 'codex Codex <codex@users.noreply.github.com>' }, { committer: ' Codex <codex@localhost>' }, { lines: ['Codex-Session: 00000000-0000-7000-8000-000000000000'] }],
+    'claude-code': [{ lines: ['Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>'] }, { committer: 'claude Claude <noreply@anthropic.com>' }, { lines: ['Claude-Session: https://claude.ai/code/session_01'] }],
+  };
+  const missed = AGENTS.flatMap((a) => (seen[a.id] || [{}]).filter((x) => C(x)?.agent !== a.id).map(() => a.id));
+  ok(!missed.length, `control: each agent's mark in a commit is read, as author, committer, co-author or footer (missed: ${missed.join()})`);
+  const prose = slimCommits([{ author: { login: 'someone' }, committer: { login: 'someone' }, commit: { author: { name: 'Some One', email: 'someone@example.com' }, committer: { name: 'Some One', email: 'someone@example.com' }, message: 'Ask claude to tidy the parser\n\nclaude and Copilot both suggested this, see https://chatgpt.com/codex/tasks/task_e_1\nand the text "Generated with [Claude Code](https://claude.com/claude-code)" in the docs.\n\nSigned-off-by: Some One <someone@example.com>\nCo-authored-by: Claude Monet <monet@example.com>' } }]);
+  ok(prose[0].lines.length === 3 && commitsMark(prose) === null && C({}) === null && C({ lines: ['Co-authored-by: A Person <person@openai.com>'] }) === null && C({ author: 'codex-fan Codex Fan <codex.fan@example.com>' }) === null && C({ author: 'someone Cursor Fan <cursor@example.com>' }) === null && C({ lines: ['Fixed-by: the Copilot Autofix suggestion, by hand'] }) === null, 'control: a person\'s commit that only talks about an agent, or names a person there, has no mark');
+  const tools = [{ ...person, author: 'antigravity-google-bot Antigravity <antigravity@google.com>' }, { ...person, lines: ['Assisted-by: AI <noreply@ai-assistant>', 'Co-authored-by: factory-droid[bot] <138933559+factory-droid[bot]@users.noreply.github.com>'] }];
+  ok(JSON.stringify(otherAi(tools)) === JSON.stringify([['Factory Droid', 'factory-droid[bot]'], ['Antigravity', '<antigravity@google.com>'], ['an unnamed AI', 'Assisted-by: AI']]) && commitsMark(tools) === null && !otherAi([person]).length && !otherAi([{ ...person, ...seen['claude-code'][0] }]).length, 'control: a commit that names a tool outside the six is noted and is no mark; a person\'s commit and one of the six are not noted');
+  const signed = slimCommits([{ author: { login: 'someone' }, committer: null, commit: { author: { name: 'Some One', email: 'someone@example.com' }, committer: { name: 'GitHub', email: 'noreply@github.com' }, message: 'Fix the parser\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n  Co-Authored-By: Claude <noreply@anthropic.com>' } }]);
+  const most = C(seen.copilot[1], seen['claude-code'][0], seen['claude-code'][1]);
+  ok(commitsMark(signed)?.agent === 'claude-code' && most.agent === 'claude-code' && most.commits === 2 && most.of === 3 && most.match === '<noreply@anthropic.com>', 'control: the mark is read from a commit as GitHub serves it; a PR is the agent most of its marked commits name, and only the agent\'s text is kept');
   console.log(process.exitCode ? 'self-test: failed' : `self-test: ${n} cases passed`);
 }
 
@@ -710,6 +1029,44 @@ async function poolTest() {
   return ok;
 }
 
+// The choice in one repository, without GitHub: the month, seeded order, at most MAX_CONTROL examined, a PR that
+// passes with a marked commit sends the walk on, and the walk stops at the first that passes clean. Then the reading
+// of commits: every page, and a PR whose commits could not all be read (an error, or GitHub's cap) is no control PR.
+async function controlTest() {
+  const month = '2026-11', repo = 'o/r';
+  const item = (number, x) => ({ number, login: 'someone', type: 'User', app: null, body: '', merged_at: `${month}-15T12:00:00Z`, ...x });
+  const items = [...Array.from({ length: 14 }, (_, i) => item(i + 1)), item(15, { merged_at: '2026-12-01T00:00:01Z' }), item(16, { login: 'dependabot[bot]', type: 'Bot' }), item(17, { app: 'some-ci-app' }), item(18, { body: 'From https://cursor.com/background-agent?bcId=1' })];
+  const at = (n) => key(`${SEED}:${month}:control:${repo}#${n}`); // the order is restated here, not taken from controlRepo
+  const order = Array.from({ length: 14 }, (_, i) => i + 1).sort((a, b) => (at(a) < at(b) ? -1 : 1));
+  const clean = { author: 'someone Some One <someone@example.com>', committer: 'web-flow GitHub <noreply@github.com>', lines: [] };
+  const signed = { ...clean, lines: ['Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>'] };
+  const walk = (pass, marked, commitsOf) => controlRepo(repo, month, {
+    mergedIn: async () => ({ status: 200, total: items.length, items }),
+    measure: async (out) => (pass.includes(out.pr) ? { ...out, reason: 'kept', class: 'all ran', read: [] } : { ...out, reason: 'no test file in diff' }),
+    prCommits: commitsOf || (async (o, r, n) => ({ status: 200, commits: [marked.includes(n) ? signed : clean] })),
+  });
+  const a = await walk([order[2], order[4], order[5]], [order[2]]); // the third passes with a marked commit, the fifth passes clean, the sixth is never reached
+  const b = await walk([], []); // nothing passes: the walk ends at the limit
+  const c = await walk([order[1], order[3]], [order[1], order[3]]); // the two that pass are both marked: no control PR, and the first of them is the one kept
+  // commits served in pages of 100 through the real prCommits; `last` is the final commit of the PR
+  const many = (k, last = clean) => [...Array.from({ length: k - 1 }, () => clean), last];
+  const paged = (all, fail = 0) => (o, r, n) => prCommits(o, r, n, async (url) => { const p = +url.match(/page=(\d+)$/)[1]; return p === fail ? { status: 502, body: null } : { status: 200, body: all.slice((p - 1) * 100, p * 100) }; });
+  const d = await walk(order.slice(0, 5), [], (o, r, n) => [
+    paged(many(150), 2),                // the second page fails: not read, so not clean
+    paged(many(COMMITS_CAP)),           // as many as GitHub lists and none marked: the rest is unknown
+    paged(many(COMMITS_CAP, signed)),   // a mark among the listed ones is a mark all the same
+    paged(many(101, signed)),           // the only mark is on the second page
+    paged(many(101, { ...clean, author: 'antigravity-google-bot Antigravity <antigravity@google.com>' })), // clean of the six on both pages
+  ][order.indexOf(n)](o, r, n));
+  const gotD = [d.cands.map((k) => k.reason).join('|'), d.kept?.pr, d.kept?.commits, JSON.stringify(d.kept?.other_ai), d.marked?.pr, d.marked?.commits].join(' ');
+  const wantD = [`commits http 502|commits cut short at ${COMMITS_CAP}|agent mark in a commit (claude-code)|agent mark in a commit (claude-code)|kept`, order[4], 101, '[["Antigravity","<antigravity@google.com>"]]', order[2], COMMITS_CAP].join(' ');
+  const got = [a.frame.read, a.frame.eligible, a.cands.map((k) => k.pr).join(), a.cands.map((k) => k.reason[0]).join(''), a.kept?.pr, a.frame.kept, a.kept?.commits, a.marked?.pr, a.frame.marked, a.marked?.agent, a.marked?.mark.agent, b.cands.length, b.kept, b.marked, c.kept, c.marked?.pr, c.cands.length].join(' ');
+  const want = [17, 14, order.slice(0, 5).join(), 'nnank', order[4], order[4], 1, order[2], order[2], 'control-marked', 'claude-code', MAX_CONTROL, null, null, null, order[1], MAX_CONTROL].join(' ');
+  const ok = got === want && gotD === wantD && order.join() !== [...order].sort((x, y) => x - y).join();
+  console[ok ? 'log' : 'error'](ok ? 'control test: one repository is walked in seeded order to the first PR that passes with clean commits, read on every page' : `self-test FAIL: control walk gave ${got} and ${gotD}, not ${want} and ${wantD}`);
+  return ok;
+}
+
 // Days from the first archived one to `last` that have no day.json, oldest first.
 function missingDays(done, last) {
   const out = [];
@@ -718,8 +1075,9 @@ function missingDays(done, last) {
 }
 const BACKFILL = 14; // days a run without --day looks back for a missing day, well inside GitHub's default 90-day log retention
 
-if (args.includes('--self-test')) { selfTest(); if (!(await poolTest())) process.exitCode = 1; if (!recompute()) process.exitCode = 1; }
+if (args.includes('--self-test')) { selfTest(); if (!(await poolTest())) process.exitCode = 1; if (!(await controlTest())) process.exitCode = 1; if (!recompute()) process.exitCode = 1; }
 else if (args.includes('--recompute')) { if (!recompute(arg('--recompute', ''))) process.exitCode = 1; }
+else if (args.includes('--control')) { try { await controlRun(arg('--control')); } catch (e) { console.error(/^control /.test(e.message) ? e.message : e.stack); process.exitCode = 1; } }
 else if (arg('--day')) await archiveDay(arg('--day'));
 else {
   // Yesterday, then the oldest missing day of the last 14: one a run, and only with a day's calls to spare and the time
