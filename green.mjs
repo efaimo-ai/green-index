@@ -8,6 +8,8 @@
 //        yesterday, then the oldest missing day of the last 14, then fail if an older day is missing
 //        [--max-per-hour N] [--search-gap-ms N] [--minutes N] pacing for a shared token; a deadline for the sampling
 //   node green.mjs --recompute [YYYY | YYYY-MM | YYYY-MM-DD]   recompute every stored class from the stored log lines
+//   node green.mjs --control YYYY-MM --cache-dir <dir>         the month's control sample to control/YYYY/MM/: one PR a
+//        [--limit N] [--accept-unanswered]                     person's account opened in each repository the month measured
 //   node green.mjs --self-test                                 offline rule cases, then --recompute over the archive
 //
 // Needs Node 20+ and an authenticated `gh` (GH_TOKEN in Actions): GitHub serves job logs only to an authenticated caller.
@@ -89,6 +91,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MAX_PER_HOUR = Number(arg('--max-per-hour', 0));     // 0: no pacing beyond the rate-limit watch
 const SEARCH_GAP = Number(arg('--search-gap-ms', 2200));   // the search API allows 30 a minute
 let CACHE = null; const calls = { core: 0, search: 0 }; let lastSearch = 0, lastCore = 0;
+// The control run takes hours on a shared token: it waits out a rate limit or an outage however long, asks again later
+// for what a server error left unanswered instead of caching it, and counts those calls.
+let PATIENT = false, unanswered = 0;
 let searchLock = Promise.resolve(), coreLock = Promise.resolve();
 const key = (s) => crypto.createHash('sha1').update(s).digest('hex');
 
@@ -115,13 +120,27 @@ async function ghRaw(url, extra = []) {
     } catch (e) {
       const err = String(e.stderr || e.message);
       const m = err.match(/HTTP (\d{3})/); const status = m ? +m[1] : 0;
-      if ((status === 403 && /rate limit/i.test(err)) || status === 429) { await sleep(60_000 * (attempt + 1)); if (attempt < 6) continue; }
-      if ((status >= 500 || status === 0) && attempt < 3) { await sleep(5_000); continue; }
+      if ((status === 403 && /rate limit/i.test(err)) || status === 429) {
+        if (PATIENT) { await waitLimit(kind); attempt--; continue; }
+        await sleep(60_000 * (attempt + 1)); if (attempt < 6) continue;
+      }
+      if ((status >= 500 || status === 0) && attempt < (PATIENT ? 8 : 3)) { await sleep(PATIENT ? 15_000 : 5_000); continue; }
+      // no HTTP answer and rate_limit silent too: this machine is offline, which is not an answer about the URL
+      if (PATIENT && status === 0 && !(await limits())) { log('no answer from GitHub at all: waiting 60s'); await sleep(60_000); attempt = -1; continue; }
+      if (status === 0 || status >= 500) unanswered++;
       return { status: status || -1, body: null };
     }
   }
 }
-const coreLeft = () => run('gh', ['api', '-X', 'GET', 'rate_limit'], { windowsHide: true }).then((r) => JSON.parse(r.stdout).resources.core, () => null);
+const limits = () => run('gh', ['api', '-X', 'GET', 'rate_limit'], { windowsHide: true }).then((r) => JSON.parse(r.stdout).resources, () => null);
+const coreLeft = () => limits().then((r) => r && r.core);
+// A primary limit says when it reopens; a secondary one does not, so that one is tried again after a minute.
+async function waitLimit(kind) {
+  const lim = (await limits())?.[kind];
+  const wait = lim && !lim.remaining ? lim.reset * 1000 - Date.now() + 5000 : 60_000;
+  log(`rate limit (${kind}): waiting ${Math.round(wait / 1000)}s`);
+  await sleep(Math.max(wait, 5000));
+}
 async function watchRate() {
   const core = await coreLeft();
   if (!core) return;
@@ -133,7 +152,7 @@ async function api(url, keep = (x) => x) {
   if (fs.existsSync(f)) return JSON.parse(fs.readFileSync(f, 'utf8'));
   const r = await ghRaw(url);
   const out = { status: r.status, body: r.body ? keep(JSON.parse(r.body.toString('utf8'))) : null };
-  fs.writeFileSync(f, JSON.stringify(out));
+  if (!(PATIENT && (r.status <= 0 || r.status >= 500))) fs.writeFileSync(f, JSON.stringify(out));
   return out;
 }
 // Job log as text; cached gzipped. Returns { status, text }.
@@ -143,11 +162,12 @@ async function jobLog(o, r, id) {
   if (fs.existsSync(base + '.status')) return { status: +fs.readFileSync(base + '.status', 'utf8'), text: null };
   // logs carry ANSI colour codes; gh refuses to print them without this flag (they only go to a buffer here)
   const res = await ghRaw(`repos/${o}/${r}/actions/jobs/${id}/logs`, ['--allow-escape-sequences']);
-  if (res.status !== 200) { if (res.status > 0) fs.writeFileSync(base + '.status', String(res.status)); return { status: res.status, text: null }; }
+  if (res.status !== 200) { if (res.status > 0 && !(PATIENT && res.status >= 500)) fs.writeFileSync(base + '.status', String(res.status)); return { status: res.status, text: null }; }
   fs.writeFileSync(base + '.gz', zlib.gzipSync(res.body));
   return { status: 200, text: res.body.toString('utf8') };
 }
-const log = (...m) => console.error(new Date().toISOString().slice(11, 19), ...m);
+let LOGFILE = null; // the control run also appends its progress here, for whoever looks in on a detached process
+const log = (...m) => { const t = new Date().toISOString(); console.error(t.slice(11, 19), ...m); if (LOGFILE) fs.appendFileSync(LOGFILE, `${t.slice(0, 19)}Z ${m.join(' ')}\n`); };
 
 // ---------- sampling frame: one UTC day ----------
 let DAY = null, WINDOW = null;
@@ -413,9 +433,14 @@ async function examine(agent, c) {
     out.identified_by = BOT[iss.body.login] ? 'author' : APP[iss.body.app] ? `app ${iss.body.app}` : 'footer';
   }
   if (who !== agent.id) return { ...out, reason: `not this agent (${who || 'none'})` };
+  return measure(out, o, r, c.number);
+}
+// The keep rule and the reading of CI at the head commit. The agent sample and the control sample both come through
+// here, so a control PR is kept and classed by the code that keeps and classes an agent's.
+async function measure(out, o, r, number) {
   const files = [];
   for (let page = 1; page <= 3; page++) {
-    const res = await api(`repos/${o}/${r}/pulls/${c.number}/files?per_page=100&page=${page}`, (j) => j.map((f) => ({ filename: f.filename, status: f.status, changes: f.changes })));
+    const res = await api(`repos/${o}/${r}/pulls/${number}/files?per_page=100&page=${page}`, (j) => j.map((f) => ({ filename: f.filename, status: f.status, changes: f.changes })));
     if (res.status !== 200) return { ...out, reason: `files http ${res.status}` };
     files.push(...res.body);
     if (res.body.length < 100) break;
@@ -426,7 +451,7 @@ async function examine(agent, c) {
   const pyC = changed.filter((f) => PYTEST_FILE.test(f));
   if (!jsC.length && !pyC.length) return { ...out, reason: 'no test file in diff' };
 
-  const pr = await api(`repos/${o}/${r}/pulls/${c.number}`, (j) => ({ base: j.base?.sha, head: j.head?.sha, merged_at: j.merged_at }));
+  const pr = await api(`repos/${o}/${r}/pulls/${number}`, (j) => ({ base: j.base?.sha, head: j.head?.sha, merged_at: j.merged_at }));
   if (pr.status !== 200) return { ...out, reason: `pull http ${pr.status}` };
   const { base: ref, head, merged_at } = pr.body;
   const tree = await api(`repos/${o}/${r}/git/trees/${ref}?recursive=1`, (j) => ({ truncated: j.truncated, cfgs: (j.tree || []).filter((t) => t.type === 'blob' && CFG.test(t.path)).map((t) => t.path) }));
@@ -533,10 +558,11 @@ function archivedDays(prefix = '') {
   }
   return out.sort();
 }
-// One day's rows against its kept lines and its day.json: [rows, failures].
-function recomputeDay(day, meta = JSON.parse(fs.readFileSync(path.join(dayDir(day), 'day.json'), 'utf8'))) {
-  const rows = readJsonl(path.join(dayDir(day), 'prs.jsonl'));
-  const kept = new Map(zlib.gunzipSync(fs.readFileSync(path.join(dayDir(day), 'lines.jsonl.gz'))).toString('utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).map((k) => [`${k.repo}#${k.pr}`, k]));
+// One day's rows against its kept lines and its day.json: [rows, failures]. A control month is checked the same way,
+// from its own folder and its run.json.
+function recomputeDay(day, meta = JSON.parse(fs.readFileSync(path.join(dayDir(day), 'day.json'), 'utf8')), dir = dayDir(day)) {
+  const rows = readJsonl(path.join(dir, 'prs.jsonl'));
+  const kept = new Map(zlib.gunzipSync(fs.readFileSync(path.join(dir, 'lines.jsonl.gz'))).toString('utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).map((k) => [`${k.repo}#${k.pr}`, k]));
   let bad = 0;
   const fail = (m) => { bad++; console.error(`recompute FAIL ${day} ${m}`); };
   for (const row of rows) {
@@ -545,7 +571,7 @@ function recomputeDay(day, meta = JSON.parse(fs.readFileSync(path.join(dayDir(da
     if (diffs.length) fail(`${row.agent} ${row.repo}#${row.pr}: ${diffs.join(', ')}`);
   }
   // a row lost from prs.jsonl leaves every other row valid: count them against what the run kept
-  for (const [a, { kept: n }] of Object.entries(meta.agents)) { const got = rows.filter((r) => r.agent === a).length; if (got !== n) fail(`${a}: ${got} rows in prs.jsonl, day.json kept ${n}`); }
+  for (const [a, { kept: n }] of Object.entries(meta.agents)) { const got = rows.filter((r) => r.agent === a).length; if (got !== n) fail(`${a}: ${got} rows in prs.jsonl, ${dir === dayDir(day) ? 'day.json' : 'run.json'} kept ${n}`); }
   return [rows.length, bad];
 }
 // Every stored PR of the matching days; nothing to compare is a failure, not a pass.
@@ -555,7 +581,161 @@ function recompute(prefix = '') {
   for (const day of days) { const [n, b] = recomputeDay(day); prs += n; bad += b; }
   if (!prs) { console.error(`recompute FAIL: no archived PR matches "${prefix}"`); return false; }
   console.log(`recompute: ${prs - bad}/${prs} PRs over ${days.length} days give the stored class, file status and evidence`);
+  for (const month of controlMonths(prefix)) { // the control sample of a month that has one, pilot or whole
+    const dir = controlDir(month);
+    const [n, b] = recomputeDay(`control ${month}`, JSON.parse(fs.readFileSync(path.join(dir, 'run.json'), 'utf8')), dir);
+    if (!n) console.error(`recompute FAIL control ${month}: a run.json and no PR`);
+    console.log(`recompute: control ${month}: ${n - b}/${n} PRs give the stored class, file status and evidence`);
+    bad += b + !n;
+  }
   return !bad;
+}
+
+// ---------- control: one PR opened by a person's account in each repository the month measured ----------
+// The first question about the index is what the same repositories do with PRs no agent opened. For each repository
+// behind the month's headline rows, the PRs merged that month whose author is a person's account, that no GitHub App
+// opened and that carry none of the six agents' marks are put in seeded order (sha-1 of seed, month, `control`,
+// repository and PR number), and the first of at most MAX_CONTROL to pass measure()'s keep rule is the repository's
+// control PR. The person may have used an AI tool: this says who opened the PR, not who wrote the code.
+const CONTROL = path.join(HERE, 'control');
+const MAX_CONTROL = 8; // control candidates examined per repository at most
+const controlDir = (month) => path.join(CONTROL, ...month.split('-'));
+function controlMonths(prefix = '') {
+  if (!fs.existsSync(CONTROL)) return [];
+  const out = [];
+  for (const y of fs.readdirSync(CONTROL)) for (const m of fs.readdirSync(path.join(CONTROL, y))) if (`${y}-${m}`.startsWith(prefix) && fs.existsSync(path.join(CONTROL, y, m, 'run.json'))) out.push(`${y}-${m}`);
+  return out.sort();
+}
+// report.mjs keeps one headline row per repository per agent, so the repositories behind those rows are every
+// repository the month's archive measured (report.mjs fails if a headline row's repository is not in the control's
+// frame). Seeded order, so a run cut short with --limit took a random part. No repository is an error, not a sample.
+function population(month) {
+  const repos = [...new Set(archivedDays(month).flatMap((d) => readJsonl(path.join(dayDir(d), 'prs.jsonl'))).map((k) => k.repo))];
+  if (!repos.length) throw new Error(`control ${month}: no archived PR, so no repository to match`);
+  const at = (repo) => key(`${SEED}:${month}:control:${repo}`);
+  return repos.sort((a, b) => (at(a) < at(b) ? -1 : 1));
+}
+// Why a merged PR cannot be a control PR, or null. An agent's mark is looked for first and more widely than identify()
+// does: what the agents' searches match (AGENTS[].is) counts too, so a PR that links a Codex task or a Cursor run is
+// left out even where the attribution rule would not call it that agent's.
+const marked = (it) => identify(it) || AGENTS.find((a) => a.is({ user: { login: it.login }, app: it.app, body: it.body }))?.id || null;
+function controlDrop(it) {
+  const who = marked(it);
+  if (who) return `agent mark (${who})`;
+  if (it.type !== 'User') return `author is not a person's account (${it.type || 'unknown'})`;
+  return it.app ? `opened by an app (${it.app})` : null; // the app is named: a seventh agent would show up here
+}
+// Bodies are most of a search answer and only one that carries a mark is read again, so the cache keeps those alone.
+const slimControl = (j) => ({ total_count: j.total_count, items: (j.items || []).map((it) => {
+  const x = { number: it.number, login: it.user?.login, type: it.user?.type, app: it.performed_via_github_app?.slug || null, body: it.body || '', merged_at: it.pull_request?.merged_at };
+  return marked(x) ? x : { ...x, body: '' };
+}) });
+// The PRs a repository merged in the range, as far as the search serves them: 1,000 results a query. With `split`, a
+// range busier than that comes back without items so the caller can read it in smaller ranges.
+async function mergedIn(repo, range, split) {
+  const items = [];
+  for (let page = 1; ; page++) {
+    const res = await api(searchUrl(`repo:${repo} is:pr is:merged merged:${range}`, page), slimControl);
+    if (res.status !== 200) return { status: res.status, total: 0, items };
+    const total = res.body.total_count;
+    if (split && total > 1000) return { status: 200, total, items: null };
+    items.push(...res.body.items);
+    if (page === 10 || res.body.items.length < 100 || items.length >= total) return { status: 200, total, items };
+  }
+}
+async function controlRepo(repo, month) {
+  const [o, r] = repo.split('/'); const t0 = Date.now(); const c0 = { ...calls }; const u0 = unanswered;
+  const [y, m] = month.split('-'); const last = new Date(Date.UTC(+y, +m, 0)).getUTCDate();
+  const range = (a, b) => `${month}-${String(a).padStart(2, '0')}T00:00:00Z..${month}-${String(b).padStart(2, '0')}T23:59:59Z`;
+  let got = await mergedIn(repo, range(1, last), true);
+  if (got.status === 200 && !got.items) { // more than 1,000 merged in the month: day by day; a day busier still is cut short (read < merged)
+    const days = []; for (let d = 1; d <= last; d++) days.push(await mergedIn(repo, range(d, d)));
+    got = { status: days.find((x) => x.status !== 200)?.status || 200, total: got.total, items: days.flatMap((x) => x.items) };
+  }
+  const [from, to] = range(1, last).split('..');
+  const seen = new Map(); // by number: the pages of a search can overlap
+  for (const it of got.items) if (it.merged_at >= from && it.merged_at <= to) seen.set(it.number, it);
+  const excluded = {}; const eligible = [];
+  for (const it of seen.values()) { const why = controlDrop(it); if (why) excluded[why] = (excluded[why] || 0) + 1; else eligible.push(it); }
+  const at = (it) => key(`${SEED}:${month}:control:${repo}#${it.number}`);
+  eligible.sort((a, b) => (at(a) < at(b) ? -1 : 1));
+  const cands = []; let kept = null;
+  for (const [draw, it] of eligible.slice(0, MAX_CONTROL).entries()) {
+    let res;
+    try { res = await measure({ agent: 'control', repo, pr: it.number }, o, r, it.number); } catch (e) { res = { reason: `error ${String(e.message).slice(0, 60)}` }; }
+    cands.push({ agent: 'control', draw, repo, pr: it.number, reason: res.reason });
+    if (res.reason === 'kept') { kept = { month, draw, ...res }; break; }
+  }
+  return {
+    frame: {
+      repo, search: got.status, merged: got.total, read: seen.size, excluded, eligible: eligible.length, examined: cands.length, kept: kept ? kept.pr : null,
+      calls: { core: calls.core - c0.core, search: calls.search - c0.search }, unanswered: unanswered - u0, seconds: Math.round((Date.now() - t0) / 1000), at: new Date().toISOString(),
+    },
+    cands, kept,
+  };
+}
+// One month. Each finished repository leaves a file in the cache folder, so a run that stopped (or was cut with
+// --limit) goes on from there, and a repository whose calls went unanswered is left for the next run unless
+// --accept-unanswered. The archive is written from every finished repository; run.json is written last and says
+// whether that is all of them. Nothing kept is a failure, as for a day.
+async function controlRun(month) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month || '')) { console.error(`bad --control ${month}`); process.exit(2); }
+  const [y, m] = month.split('-');
+  if (Date.UTC(+y, +m, 1) > Date.now()) { console.error(`${month} has not ended in UTC`); process.exit(2); }
+  const repos = population(month);
+  const part = repos.slice(0, Number(arg('--limit', 0)) || repos.length);
+  CACHE = arg('--cache-dir') || path.join(os.tmpdir(), 'green-index-cache');
+  const state = path.join(CACHE, 'control', month);
+  for (const d of ['api', 'logs', path.join('control', month)]) fs.mkdirSync(path.join(CACHE, d), { recursive: true });
+  const pidFile = path.join(state, 'run.pid');
+  const other = fs.existsSync(pidFile) ? +fs.readFileSync(pidFile, 'utf8') : 0;
+  if (other) { let alive = true; try { process.kill(other, 0); } catch { alive = false; } if (alive) { console.error(`control ${month}: process ${other} is already running it (${pidFile})`); process.exit(2); } }
+  fs.writeFileSync(pidFile, String(process.pid));
+  PATIENT = true; LOGFILE = path.join(state, 'progress.log');
+  const file = (repo) => path.join(state, key(repo) + '.json');
+  const todo = part.filter((repo) => !fs.existsSync(file(repo)));
+  log(`control ${month}: pid ${process.pid}, ${repos.length} repositories, ${part.length - todo.length} of ${part.length} done before, ${todo.length} to do`);
+  const open = [];
+  for (const [i, repo] of todo.entries()) {
+    const res = await controlRepo(repo, month); const f = res.frame;
+    if (f.unanswered && !args.includes('--accept-unanswered')) { open.push(repo); log(`${i + 1}/${todo.length} ${repo}: ${f.unanswered} calls got no answer, left for the next run`); continue; }
+    fs.writeFileSync(file(repo), JSON.stringify(res));
+    log(`${i + 1}/${todo.length} ${repo}: ${res.kept ? res.kept.class : 'none kept'}, ${f.examined} examined of ${f.eligible} eligible of ${f.read} merged, ${f.calls.core} core and ${f.calls.search} search calls, ${f.seconds}s`);
+  }
+  fs.rmSync(pidFile, { force: true });
+
+  const done = repos.filter((repo) => fs.existsSync(file(repo))).map((repo) => JSON.parse(fs.readFileSync(file(repo), 'utf8')));
+  const kept = done.filter((d) => d.kept).map((d) => d.kept); const cands = done.flatMap((d) => d.cands);
+  const dir = controlDir(month);
+  fs.rmSync(path.join(dir, 'run.json'), { force: true }); // written last: until then the folder is not an archive
+  if (!kept.length) { console.error(`control ${month}: nothing kept from ${cands.length} candidates in ${done.length} repositories: treat as a failure`); process.exit(1); }
+  const lines = kept.map((k) => ({ repo: k.repo, pr: k.pr, jobs: k.read }));
+  const logStatus = {};
+  for (const k of kept) for (const j of k.read) logStatus[j.status] = (logStatus[j.status] || 0) + 1;
+  for (const k of kept) delete k.read;
+  const tried = Object.values(logStatus).reduce((a, b) => a + b, 0);
+  const sum = (f) => done.reduce((a, d) => a + f(d.frame), 0); const ats = done.map((d) => d.frame.at).sort();
+  const run = {
+    month, measured_from: ats[0], measured_to: ats.at(-1), seconds: sum((f) => f.seconds), complete: done.length === repos.length,
+    sample: { seed: SEED, max_examine: MAX_CONTROL, max_logs: MAX_LOGS },
+    repositories: { population: repos.length, done: done.length, kept: kept.length },
+    api_calls: { core: sum((f) => f.calls.core), search: sum((f) => f.calls.search), unanswered: sum((f) => f.unanswered) },
+    logs: { tried, by_status: logStatus, all_gone: tried > 0 && !logStatus[200] },
+    agents: { control: { examined: cands.length, kept: kept.length } }, // the shape recomputeDay counts rows against
+    frame: done.map((d) => d.frame),
+  };
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'prs.jsonl'), kept.map((k) => JSON.stringify(k)).join('\n') + '\n');
+  fs.writeFileSync(path.join(dir, 'candidates.jsonl'), cands.map((k) => JSON.stringify(k)).join('\n') + '\n');
+  fs.writeFileSync(path.join(dir, 'lines.jsonl.gz'), zlib.gzipSync(lines.map((k) => JSON.stringify(k)).join('\n') + '\n', { level: 9 }));
+  const [n, bad] = recomputeDay(`control ${month}`, run, dir);
+  if (bad) { console.error(`control ${month}: ${bad} failures over ${n} rows: no run.json written`); process.exit(1); }
+  fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify(run, null, 1) + '\n');
+  const by = kept.reduce((a, k) => ((a[k.class] = (a[k.class] || 0) + 1), a), {});
+  console.log(`recompute: ${n}/${n} control PRs of ${month} give the stored class, file status and evidence`);
+  log(`control ${month}: ${done.length} of ${repos.length} repositories done, ${kept.length} with a control PR (${Object.entries(by).map(([c, v]) => `${c} ${v}`).join(', ')}), ${cands.length} candidates examined, ${run.api_calls.core} core and ${run.api_calls.search} search calls`);
+  if (!run.complete) log(`control ${month}: not complete${open.length ? ` (${open.length} repositories had calls without an answer)` : ''}: run.json says so and report.mjs leaves the control out`);
+  if (open.length) process.exitCode = 1;
 }
 
 // ---------- self-test of the offline parts: each case must be able to fail ----------
@@ -628,6 +808,20 @@ function selfTest() {
   ok(f3.row.class === 'no test job found' && f3.kept === 1 && !recomputePr(f3.row, { jobs: f3.read }).length, 'a job with no runner keeps its step command, which changes nothing');
   ok(recomputePr({ ...f1.row, merged_red: true }, { jobs: f1.read }).join() === 'merged_red', 'merged_red must follow the test jobs');
   ok(missingDays(['2026-11-01', '2026-11-03'], '2026-11-05').join() === '2026-11-02,2026-11-04,2026-11-05' && !missingDays([], '2026-11-05').length, 'missing days run from the first archived day to yesterday');
+  // the control sample: who cannot be a control PR, an empty month, and its archive recomputed the way a day's is
+  const P = (x) => controlDrop({ login: 'someone', type: 'User', app: null, body: 'Fix the parser.', ...x });
+  ok(P({}) === null && /not a person/.test(P({ login: 'dependabot[bot]', type: 'Bot' })) && /not a person/.test(P({ type: undefined })) && P({ app: 'some-ci-app' }) === 'opened by an app (some-ci-app)', 'control: a person\'s account passes; a bot author or an app that opened the PR does not');
+  ok([{ login: 'Copilot', type: 'Bot' }, { app: 'copilot-swe-agent' }, { app: 'chatgpt-codex-connector' }, { body: 'Fix.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)' }, { body: 'From https://cursor.com/background-agent?bcId=1' }, { body: 'Applied from https://chatgpt.com/codex/tasks/task_e_1' }].every((x) => /^agent mark/.test(P(x))), 'control: each agent\'s mark keeps a PR out, on a person\'s account too');
+  let empty = ''; try { population('1999-01'); } catch (e) { empty = e.message; }
+  ok(/no archived PR/.test(empty), 'control: a month with no archived PR is an error, not an empty population');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'green-control-'));
+  const put = (rows, jobs) => { fs.writeFileSync(path.join(tmp, 'prs.jsonl'), rows.map((k) => JSON.stringify(k)).join('\n') + '\n'); fs.writeFileSync(path.join(tmp, 'lines.jsonl.gz'), zlib.gzipSync(JSON.stringify({ repo: 'o/r', pr: 1, jobs }) + '\n')); };
+  const quiet = (fn) => { const e = console.error; console.error = () => {}; try { return fn(); } finally { console.error = e; } }; // the failures here are the point
+  const rc = (rows, jobs) => { put(rows, jobs); return quiet(() => recomputeDay('control self-test', { agents: { control: { kept: 1 } } }, tmp)).join(); };
+  const crow = { ...f1.row, agent: 'control', repo: 'o/r', pr: 1 };
+  const got = [rc([crow], f1.read), rc([crow], without('test_p.py').jobs), rc([], f1.read)].join(' ');
+  fs.rmSync(tmp, { recursive: true, force: true });
+  ok(got === '1,0 1,1 0,1', `control: its archive recomputes from its kept lines; one line less, or its row lost, fails (${got})`);
   console.log(process.exitCode ? 'self-test: failed' : `self-test: ${n} cases passed`);
 }
 
@@ -720,6 +914,7 @@ const BACKFILL = 14; // days a run without --day looks back for a missing day, w
 
 if (args.includes('--self-test')) { selfTest(); if (!(await poolTest())) process.exitCode = 1; if (!recompute()) process.exitCode = 1; }
 else if (args.includes('--recompute')) { if (!recompute(arg('--recompute', ''))) process.exitCode = 1; }
+else if (args.includes('--control')) { try { await controlRun(arg('--control')); } catch (e) { console.error(/^control /.test(e.message) ? e.message : e.stack); process.exitCode = 1; } }
 else if (arg('--day')) await archiveDay(arg('--day'));
 else {
   // Yesterday, then the oldest missing day of the last 14: one a run, and only with a day's calls to spare and the time
