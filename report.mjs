@@ -81,18 +81,37 @@ const blocked = rows.filter((k) => UNDECIDED.includes(k.class) && Object.values(
 const num = (x) => x.toLocaleString('en-US');
 
 // The control sample (green.mjs --control): in each repository behind the headline rows, one PR that a person's account
-// opened and that carries none of the six agents' marks, kept and classed by the code that measures the agents' PRs.
+// opened, whose body carries none of the six agents' marks and whose commits name none of them, kept and classed by the
+// code that measures the agents' PRs. A PR that passed the same rule with an agent's mark in a commit is kept beside
+// it as `control-marked` and gets one row of the unpaired table; the paired table is the clean control's alone.
 // It is reported only once its run.json says the run finished; until then this report is what it was without it.
 const cdir = path.join(HERE, 'control', y, m);
 const crun = fs.existsSync(path.join(cdir, 'run.json')) ? JSON.parse(fs.readFileSync(path.join(cdir, 'run.json'), 'utf8')) : null;
 let control = null;
 if (crun?.complete) {
-  const cs = fs.readFileSync(path.join(cdir, 'prs.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const stored = fs.readFileSync(path.join(cdir, 'prs.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const cs = stored.filter((k) => k.agent === 'control'); const ms = stored.filter((k) => k.agent === 'control-marked');
   const cands = fs.readFileSync(path.join(cdir, 'candidates.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   const looked = new Set(crun.frame.map((f) => f.repo)); const behind = new Set(heads.map((k) => k.repo));
   const apart = [...behind].filter((r) => !looked.has(r)).length + [...looked].filter((r) => !behind.has(r)).length;
-  // a control taken from other repositories, with another seed, or with rows missing is not this month's control
-  if (!cs.length || cs.length !== crun.agents.control.kept || apart || crun.sample.seed !== seed) { console.error(`${month}: the control does not match the archive: ${cs.length} rows for ${crun.agents.control.kept} kept, ${apart} repositories on one side only, seed ${crun.sample.seed}`); process.exit(1); }
+  // A control taken from other repositories, with another seed or under another rule is not this month's control, and
+  // neither is one whose rows and run.json disagree: run.json's per repository ledger says which PR each group kept.
+  const ledger = new Map(crun.frame.map((f) => [f.repo, f]));
+  const off = [
+    crun.sample.rule !== 2 && `taken under rule ${crun.sample.rule || 1} and this report describes rule 2 (commits read): run green.mjs --control ${month} again`,
+    crun.sample.seed !== seed && `seed ${crun.sample.seed}`,
+    apart && `${apart} repositories on one side only`,
+    !cs.length && 'no control row',
+    stored.length !== cs.length + ms.length && `${stored.length - cs.length - ms.length} rows of neither group`,
+    cands.length !== crun.agents.control.examined && `${cands.length} candidate lines for ${crun.agents.control.examined} examined`,
+    ...[[cs, 'kept', 'control'], [ms, 'marked', 'control-marked']].flatMap(([ks, col, group]) => [
+      ks.length !== crun.agents[group]?.kept && `${group}: ${ks.length} rows for ${crun.agents[group]?.kept} kept`,
+      new Set(ks.map((k) => k.repo)).size !== ks.length && `${group}: two rows from one repository`,
+      ks.some((k) => ledger.get(k.repo)?.[col] !== k.pr) && `${group}: a row that is not the PR run.json names for its repository`,
+      crun.frame.filter((f) => f[col] != null).length !== ks.length && `${group}: ${ks.length} rows for ${crun.frame.filter((f) => f[col] != null).length} repositories run.json gives one`,
+    ]),
+  ].filter(Boolean);
+  if (off.length) { console.error(`${month}: the control does not match the archive: ${off.join('; ')}`); process.exit(1); }
   const of = new Map(cs.map((k) => [k.repo, k]));
   const same = heads.filter((k) => of.has(k.repo)); // the headline rows whose repository has a control PR
   const rest = heads.filter((k) => !of.has(k.repo)); // and those whose repository has none: the headline is the two together
@@ -107,7 +126,7 @@ if (crun?.complete) {
   const grp = (k) => (k.class === 'no test job found' ? 'no test job' : UNDECIDED.includes(k.class) ? 'undecided' : k.class);
   const cross = GROUPS.map((a) => GROUPS.map((c) => pairs.filter((p) => grp(p.a) === a && grp(p.c) === c).length));
   const without = crun.frame.filter((f) => f.kept === null);
-  const why = { not_searchable: without.filter((f) => f.search !== 200).length, no_candidate: without.filter((f) => f.search === 200 && !f.eligible).length, none_passed: without.filter((f) => f.search === 200 && f.eligible).length };
+  const why = { not_searchable: without.filter((f) => f.search !== 200).length, no_candidate: without.filter((f) => f.search === 200 && !f.eligible).length, none_passed: without.filter((f) => f.search === 200 && f.eligible && f.marked == null).length, only_commit_marked: without.filter((f) => f.marked != null).length };
   const sum = (f) => crun.frame.reduce((a, x) => a + f(x), 0);
   const out = (re) => sum((f) => Object.entries(f.excluded).reduce((a, [k, v]) => a + (re.test(k) ? v : 0), 0));
   const merged = { read: sum((f) => f.read), cut_short: crun.frame.filter((f) => f.read < f.merged).length, agent_mark: out(/^agent mark/), not_a_person: out(/^author is not/), opened_by_an_app: out(/^opened by an app/), candidates: sum((f) => f.eligible), examined: cands.length };
@@ -118,6 +137,12 @@ if (crun?.complete) {
   merged.apps_in_three_or_more_repositories = Object.values(apps).filter((a) => a.repositories >= 3).sort((a, b) => b.prs - a.prs);
   const appsNamed = merged.apps_in_three_or_more_repositories.map((a) => `${a.app} ${num(a.prs)}`);
   const reasons = {}; for (const c of cands) reasons[c.reason] = (reasons[c.reason] || 0) + 1;
+  // the candidates that passed the rule had their commits read; one with an agent's mark there is not a control PR
+  merged.commit_mark_by_agent = Object.fromEntries(AGENTS.map(([id]) => [id, reasons[`agent mark in a commit (${id})`] || 0]));
+  merged.commit_mark = Object.values(merged.commit_mark_by_agent).reduce((a, b) => a + b, 0);
+  merged.commits_read = cs.length + merged.commit_mark;
+  const noFile = reasons['no test file in diff'] || 0; const noRunner = reasons['no vitest/jest/pytest for the changed test files'] || 0;
+  const dates = [...new Set([crun.measured_from.slice(0, 10), crun.measured_to.slice(0, 10)])].join(' to ');
   const clost = crun.logs.tried - (crun.logs.by_status[200] || 0);
   const pop = crun.repositories.population;
   const name = Object.fromEntries([...AGENTS, ['all', 'All']]);
@@ -127,28 +152,32 @@ if (crun?.complete) {
     md: [
       '## PRs opened by a person\'s account in the same repositories',
       '',
-      `A control sample, taken by \`node green.mjs --control ${month}\` into \`control/${y}/${m}/\`. In each of the ${pop} repositories behind the headline count, the PRs merged in ${month} (UTC) whose author is a person's account, that no GitHub App opened and that carry none of the six agents' marks were put in seeded order, and the first of at most ${crun.sample.max_examine} to pass the agent sample's rule (its diff adds or changes a test file that vitest, jest or pytest collects by default, in a repository configured for that runner at the PR base) was measured by the same code. One PR per repository. The person may have used an AI tool: the sample says who opened the PR, not who wrote the code.`,
+      `A control sample, taken by \`node green.mjs --control ${month}\` into \`control/${y}/${m}/\`. In each of the ${pop} repositories behind the headline count, the PRs merged in ${month} (UTC) whose author is a person's account, that no GitHub App opened and whose body carries none of the six agents' marks were put in seeded order, and at most ${crun.sample.max_examine} were examined by the code that measures the agent sample. The repository's control PR is the first that passes the agent sample's rule (its diff adds or changes a test file that vitest, jest or pytest collects by default, in a repository configured for that runner at the PR base) and has no agent's mark in a commit: none of its commits names one of the six agents as author, committer or co-author, or carries an agent's footer line. One PR per repository. The person may have used an AI tool: the sample says who opened the PR and what its commits name, not who wrote the code.`,
       '',
-      `- Repositories with a control PR: ${cs.length} of ${pop}. Of the other ${without.length}: ${why.no_candidate} merged no such PR in the month, ${why.none_passed} merged some but none of those examined passed the rule, ${why.not_searchable} could not be searched.`,
-      `- PRs these repositories merged in the month, as far as the search served them: ${num(merged.read)}${merged.cut_short ? ` (cut short in ${merged.cut_short} repositories)` : ''}. Left out: ${num(merged.agent_mark)} with an agent's mark (${AGENTS.map(([id, nm]) => `${nm} ${num(merged.agent_mark_by_agent[id])}`).join(', ')}), ${num(merged.not_a_person)} whose author is not a person's account, ${num(merged.opened_by_an_app)} that another app opened${appsNamed.length ? ` (in three or more repositories: ${appsNamed.join(', ')})` : ''}. Candidates: ${num(merged.candidates)}, of which ${num(merged.examined)} were examined: ${cs.length} kept, ${reasons['no test file in diff'] || 0} with no test file in the diff, ${reasons['no vitest/jest/pytest for the changed test files'] || 0} with a test file and no vitest, jest or pytest configured for it, ${cands.length - cs.length - (reasons['no test file in diff'] || 0) - (reasons['no vitest/jest/pytest for the changed test files'] || 0)} that could not be read.`,
-      `- Job logs GitHub did not serve when the control was measured (${crun.measured_from.slice(0, 10)} to ${crun.measured_to.slice(0, 10)}): ${num(clost)} of ${num(crun.logs.tried)}${clost ? ` (${Object.entries(crun.logs.by_status).filter(([st]) => st !== '200').map(([st, c]) => `HTTP ${st} ${c}`).join(', ')})` : ''}.${crun.api_calls.unanswered ? ` API calls that got no answer and were accepted as such: ${crun.api_calls.unanswered}.` : ''}`,
+      `- Repositories with a control PR: ${cs.length} of ${pop}. Of the other ${without.length}: ${why.no_candidate} merged no such PR in the month, ${why.none_passed} merged some but none of those examined passed the rule, ${why.only_commit_marked} had one or more pass the rule and each of those has an agent's mark in a commit, ${why.not_searchable} could not be searched.`,
+      `- PRs these repositories merged in the month, as far as the search served them: ${num(merged.read)}${merged.cut_short ? ` (cut short in ${merged.cut_short} repositories)` : ''}. Left out: ${num(merged.agent_mark)} with an agent's mark (${AGENTS.map(([id, nm]) => `${nm} ${num(merged.agent_mark_by_agent[id])}`).join(', ')}), ${num(merged.not_a_person)} whose author is not a person's account, ${num(merged.opened_by_an_app)} that another app opened${appsNamed.length ? ` (in three or more repositories: ${appsNamed.join(', ')})` : ''}. Candidates: ${num(merged.candidates)}, of which ${num(merged.examined)} were examined: ${noFile} with no test file in the diff, ${noRunner} with a test file and no vitest, jest or pytest configured for it, ${cands.length - merged.commits_read - noFile - noRunner} that could not be read, ${merged.commits_read} that passed the rule.`,
+      `- Commits of the ${merged.commits_read} that passed the rule: ${merged.commit_mark} have an agent's mark in a commit (${AGENTS.map(([id, nm]) => `${nm} ${merged.commit_mark_by_agent[id]}`).join(', ')}; a PR with more than one agent's is counted for the one most of its marked commits name) and are not control PRs. The other ${cs.length} are the control PRs.`,
+      `- Job logs GitHub did not serve when these PRs were measured (${dates}): ${num(clost)} of ${num(crun.logs.tried)}${clost ? ` (${Object.entries(crun.logs.by_status).filter(([st]) => st !== '200').map(([st, c]) => `HTTP ${st} ${c}`).join(', ')})` : ''}.${crun.api_calls.unanswered ? ` API calls that got no answer and were accepted as such: ${crun.api_calls.unanswered}.` : ''}`,
       '',
       ...head('sample', 'PRs counted'),
       line('Opened by a person\'s account, no agent mark', cs),
+      line('Opened by a person\'s account, an agent\'s mark in a commit', ms),
       line(`Agent PRs of the same ${cs.length} repositories (headline rows)`, same),
       line(`Agent PRs of the other ${new Set(rest.map((k) => k.repo)).size} repositories (headline rows)`, rest),
+      '',
+      `The second row is not a drawn sample. It is, for each of the ${ms.length} repositories where the examination met one, the first PR that passed the rule and has an agent's mark in a commit; ${ms.filter((k) => of.has(k.repo)).length} of those repositories also have a control PR. The notes below are for the first row.`,
       '',
       ...notes(cs),
       '',
       '### Paired by repository',
       '',
-      `Each headline row beside the control PR of its repository: ${pairs.length} pairs over ${cs.length} repositories. A headline row has a pair only where its repository merged such a PR and one passed the rule, which is not a random part of the rows: the second column says how many of each agent's rows that is. A repository that two agents were drawn from gives two pairs with one control PR, so the intervals take the repository as the cluster.`,
+      `Each headline row beside the control PR of its repository: ${pairs.length} pairs over ${cs.length} repositories. A headline row has a pair only where its repository has a control PR, which is not a random part of the rows: the second column says how many of each agent's rows that is. A repository that two agents were drawn from gives two pairs with one control PR, so the intervals take the repository as the cluster.`,
       '',
       '| agent | headline rows | pairs | agent PR all ran | control PR all ran | both | agent PR only | control PR only | neither | agent minus control, points ±95% |',
       '|---|---|---|---|---|---|---|---|---|---|',
       ...cells.map((c) => `| ${name[c.agent]} | ${c.headline_rows} | ${c.pairs} | ${c.agent_all_ran} | ${c.control_all_ran} | ${c.both} | ${c.agent_only} | ${c.control_only} | ${c.neither} | ${diff(c.difference)} |`),
       '',
-      'Method: the last column is the mean over the pairs of (agent PR all ran) minus (control PR all ran), in percentage points, with a 95% interval from the clustered variance used above (repositories as clusters, normal approximation, rough for small counts).',
+      'Method: the last column is the mean over the pairs of (agent PR all ran) minus (control PR all ran), in percentage points, with a 95% interval from the clustered variance used above (repositories as clusters, normal approximation, rough for small counts). The six agent rows are read together: with six intervals, one that leaves zero is weak evidence on its own.',
       '',
       `Class of the agent PR (rows) against the class of its repository's control PR (columns), ${pairs.length} pairs:`,
       '',
@@ -159,18 +188,19 @@ if (crun?.complete) {
       '',
     ],
     json: {
-      sample: { seed: crun.sample.seed, max_examined_per_repository: crun.sample.max_examine, measured_from: crun.measured_from, measured_to: crun.measured_to },
-      repositories: { population: pop, with_control: cs.length, without: why },
+      sample: { seed: crun.sample.seed, max_examined_per_repository: crun.sample.max_examine, measured_from: crun.measured_from, measured_to: crun.measured_to, rule: crun.sample.rule },
+      repositories: { population: pop, with_control: cs.length, without: why, with_commit_marked: ms.length, with_both: ms.filter((k) => of.has(k.repo)).length },
       merged,
       examined_by_reason: reasons,
       logs: { tried: crun.logs.tried, not_served: clost, by_status: Object.fromEntries(Object.entries(crun.logs.by_status).filter(([st]) => st !== '200')) },
       unanswered_calls: crun.api_calls.unanswered,
-      unpaired: { control: null, agents_same_repositories: null, agents_other_repositories: null }, // filled below, once counts() and block() exist
+      unpaired: { control: null, agents_same_repositories: null, agents_other_repositories: null, control_commit_marked: null }, // filled below, once counts() and block() exist
       paired: { pairs: pairs.length, repositories: cs.length, rows: cells, classes: { groups: GROUPS, agent_rows_by_control_columns: cross } },
       method: 'difference = mean over pairs of (agent PR all ran) minus (control PR all ran), percentage points; 95% interval from linearized variance with repositories as clusters, normal approximation',
     },
     same,
     rest,
+    marked: ms,
   };
 }
 
@@ -253,8 +283,8 @@ const J = {
 };
 if (control) {
   const one = (ks) => { const b = block(ks); return { ...b.rows.at(-1), agent: undefined, decided: b.decided, none_ran_among_decided: b.none_ran_among_decided, no_trace: b.no_trace, undecided_by_reason: b.undecided_by_reason }; };
-  control.json.unpaired = { control: one(control.rows), agents_same_repositories: one(control.same), agents_other_repositories: one(control.rest) };
+  control.json.unpaired = { control: one(control.rows), agents_same_repositories: one(control.same), agents_other_repositories: one(control.rest), control_commit_marked: { ...one(control.marked), mark_by_agent: Object.fromEntries(AGENTS.map(([id]) => [id, control.marked.filter((k) => k.mark.agent === id).length])) } };
   J.control = control.json;
 }
 fs.writeFileSync(path.join(HERE, 'reports', `${month}.json`), `${JSON.stringify(J, null, 2)}\n`);
-console.log(`reports/${month}.md: ${rows.length} PRs over ${days.length} days, ${heads.length} counted once per repository per agent${control ? `, ${control.rows.length} control PRs` : ''}`);
+console.log(`reports/${month}.md: ${rows.length} PRs over ${days.length} days, ${heads.length} counted once per repository per agent${control ? `, ${control.rows.length} control PRs, ${control.marked.length} with an agent's mark in a commit` : ''}`);
