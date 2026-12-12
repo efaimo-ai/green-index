@@ -323,16 +323,20 @@
       "seed": 20261207,
       "max_examined_per_repository": 8,
       "measured_from": "2026-12-12T14:14:50.837Z",
-      "measured_to": "2026-12-12T16:29:28.467Z"
+      "measured_to": "2026-12-12T18:58:50.850Z",
+      "rule": 2
     },
     "repositories": {
       "population": 582,
-      "with_control": 280,
+      "with_control": 213,
       "without": {
         "not_searchable": 3,
         "no_candidate": 252,
-        "none_passed": 47
-      }
+        "none_passed": 47,
+        "only_commit_marked": 67
+      },
+      "with_commit_marked": 105,
+      "with_both": 38
     },
     "merged": {
       "read": 74171,
@@ -341,7 +345,7 @@
       "not_a_person": 3491,
       "opened_by_an_app": 1162,
       "candidates": 19991,
-      "examined": 569,
+      "examined": 867,
       "agent_mark_by_agent": {
         "copilot": 2157,
         "devin": 6772,
@@ -366,217 +370,270 @@
           "prs": 24,
           "repositories": 3
         }
-      ]
+      ],
+      "commit_mark_by_agent": {
+        "copilot": 80,
+        "devin": 19,
+        "jules": 3,
+        "cursor": 48,
+        "codex": 2,
+        "claude-code": 116
+      },
+      "commit_mark": 268,
+      "commits_read": 481
     },
     "examined_by_reason": {
-      "kept": 280,
-      "no vitest/jest/pytest for the changed test files": 16,
-      "no test file in diff": 273
+      "kept": 213,
+      "no vitest/jest/pytest for the changed test files": 26,
+      "agent mark in a commit (claude-code)": 116,
+      "agent mark in a commit (devin)": 19,
+      "no test file in diff": 360,
+      "agent mark in a commit (copilot)": 80,
+      "agent mark in a commit (cursor)": 48,
+      "agent mark in a commit (jules)": 3,
+      "agent mark in a commit (codex)": 2
     },
     "logs": {
-      "tried": 1328,
-      "not_served": 65,
+      "tried": 1495,
+      "not_served": 73,
       "by_status": {
-        "404": 65
+        "404": 73
       }
     },
     "unanswered_calls": 0,
     "unpaired": {
       "control": {
-        "n": 280,
-        "all_ran": 142,
-        "some_ran": 16,
-        "none_ran": 7,
-        "no_test_job": 56,
-        "undecided": 59,
-        "merged_red": 7,
+        "n": 213,
+        "all_ran": 112,
+        "some_ran": 10,
+        "none_ran": 2,
+        "no_test_job": 40,
+        "undecided": 49,
+        "merged_red": 8,
         "all_ran_share": {
-          "pct": 50.7,
-          "pm": 5.9
+          "pct": 52.6,
+          "pm": 6.7
         },
-        "decided": 165,
+        "decided": 124,
         "none_ran_among_decided": {
-          "n": 7,
-          "pct": 4.2,
-          "pm": 3.1
+          "n": 2,
+          "pct": 1.6,
+          "pm": 2.2
         },
         "no_trace": {
-          "n": 63,
-          "pct": 22.5,
-          "pm": 4.9
+          "n": 42,
+          "pct": 19.7,
+          "pm": 5.4
         },
         "undecided_by_reason": {
-          "ran, rest unknown": 12,
-          "quiet log": 40,
+          "ran, rest unknown": 11,
+          "quiet log": 31,
           "logs unavailable": 7
         }
       },
       "agents_same_repositories": {
-        "n": 281,
-        "all_ran": 153,
-        "some_ran": 6,
-        "none_ran": 11,
-        "no_test_job": 63,
-        "undecided": 48,
-        "merged_red": 8,
+        "n": 214,
+        "all_ran": 120,
+        "some_ran": 5,
+        "none_ran": 5,
+        "no_test_job": 45,
+        "undecided": 39,
+        "merged_red": 7,
         "all_ran_share": {
-          "pct": 54.4,
-          "pm": 5.9
+          "pct": 56.1,
+          "pm": 6.7
         },
-        "decided": 170,
+        "decided": 130,
         "none_ran_among_decided": {
-          "n": 11,
-          "pct": 6.5,
-          "pm": 3.7
+          "n": 5,
+          "pct": 3.8,
+          "pm": 3.3
         },
         "no_trace": {
-          "n": 74,
-          "pct": 26.3,
-          "pm": 5.2
+          "n": 50,
+          "pct": 23.4,
+          "pm": 5.8
         },
         "undecided_by_reason": {
           "ran, rest unknown": 4,
-          "quiet log": 36,
-          "logs unavailable": 8
+          "quiet log": 29,
+          "logs unavailable": 6
         }
       },
       "agents_other_repositories": {
-        "n": 302,
-        "all_ran": 122,
-        "some_ran": 8,
-        "none_ran": 13,
-        "no_test_job": 104,
-        "undecided": 55,
-        "merged_red": 7,
+        "n": 369,
+        "all_ran": 155,
+        "some_ran": 9,
+        "none_ran": 19,
+        "no_test_job": 122,
+        "undecided": 64,
+        "merged_red": 8,
         "all_ran_share": {
-          "pct": 40.4,
-          "pm": 5.5
+          "pct": 42,
+          "pm": 5
         },
-        "decided": 143,
+        "decided": 183,
         "none_ran_among_decided": {
-          "n": 13,
-          "pct": 9.1,
-          "pm": 4.7
+          "n": 19,
+          "pct": 10.4,
+          "pm": 4.4
         },
         "no_trace": {
-          "n": 117,
-          "pct": 38.7,
-          "pm": 5.5
+          "n": 141,
+          "pct": 38.2,
+          "pm": 5
         },
         "undecided_by_reason": {
           "ran, rest unknown": 3,
-          "quiet log": 50,
-          "logs unavailable": 2
+          "quiet log": 57,
+          "logs unavailable": 4
+        }
+      },
+      "control_commit_marked": {
+        "n": 105,
+        "all_ran": 52,
+        "some_ran": 7,
+        "none_ran": 5,
+        "no_test_job": 25,
+        "undecided": 16,
+        "merged_red": 0,
+        "all_ran_share": {
+          "pct": 49.5,
+          "pm": 9.6
+        },
+        "decided": 64,
+        "none_ran_among_decided": {
+          "n": 5,
+          "pct": 7.8,
+          "pm": 6.6
+        },
+        "no_trace": {
+          "n": 30,
+          "pct": 28.6,
+          "pm": 8.7
+        },
+        "undecided_by_reason": {
+          "ran, rest unknown": 2,
+          "quiet log": 13,
+          "logs unavailable": 1
+        },
+        "mark_by_agent": {
+          "copilot": 27,
+          "devin": 7,
+          "jules": 2,
+          "cursor": 20,
+          "codex": 2,
+          "claude-code": 47
         }
       }
     },
     "paired": {
-      "pairs": 281,
-      "repositories": 280,
+      "pairs": 214,
+      "repositories": 213,
       "rows": [
         {
           "agent": "copilot",
           "headline_rows": 101,
-          "pairs": 59,
-          "agent_all_ran": 30,
-          "control_all_ran": 34,
-          "both": 28,
-          "agent_only": 2,
-          "control_only": 6,
-          "neither": 23,
+          "pairs": 36,
+          "agent_all_ran": 18,
+          "control_all_ran": 20,
+          "both": 15,
+          "agent_only": 3,
+          "control_only": 5,
+          "neither": 13,
           "difference": {
-            "points": -6.8,
-            "pm": 9.3
+            "points": -5.6,
+            "pm": 15.5
           }
         },
         {
           "agent": "devin",
           "headline_rows": 120,
-          "pairs": 48,
-          "agent_all_ran": 24,
-          "control_all_ran": 21,
-          "both": 19,
-          "agent_only": 5,
-          "control_only": 2,
-          "neither": 22,
+          "pairs": 42,
+          "agent_all_ran": 20,
+          "control_all_ran": 20,
+          "both": 17,
+          "agent_only": 3,
+          "control_only": 3,
+          "neither": 19,
           "difference": {
-            "points": 6.3,
-            "pm": 10.8
+            "points": 0,
+            "pm": 11.6
           }
         },
         {
           "agent": "jules",
           "headline_rows": 42,
-          "pairs": 18,
+          "pairs": 16,
           "agent_all_ran": 9,
           "control_all_ran": 8,
           "both": 7,
           "agent_only": 2,
           "control_only": 1,
-          "neither": 8,
+          "neither": 6,
           "difference": {
-            "points": 5.6,
-            "pm": 19.2
+            "points": 6.3,
+            "pm": 21.7
           }
         },
         {
           "agent": "cursor",
           "headline_rows": 127,
-          "pairs": 67,
-          "agent_all_ran": 43,
-          "control_all_ran": 40,
-          "both": 37,
-          "agent_only": 6,
-          "control_only": 3,
-          "neither": 21,
+          "pairs": 55,
+          "agent_all_ran": 37,
+          "control_all_ran": 32,
+          "both": 32,
+          "agent_only": 5,
+          "control_only": 0,
+          "neither": 18,
           "difference": {
-            "points": 4.5,
-            "pm": 8.8
+            "points": 9.1,
+            "pm": 7.7
           }
         },
         {
           "agent": "codex",
           "headline_rows": 43,
-          "pairs": 24,
-          "agent_all_ran": 14,
-          "control_all_ran": 13,
-          "both": 10,
+          "pairs": 23,
+          "agent_all_ran": 13,
+          "control_all_ran": 12,
+          "both": 9,
           "agent_only": 4,
           "control_only": 3,
           "neither": 7,
           "difference": {
-            "points": 4.2,
-            "pm": 22
+            "points": 4.3,
+            "pm": 23
           }
         },
         {
           "agent": "claude-code",
           "headline_rows": 150,
-          "pairs": 65,
-          "agent_all_ran": 33,
-          "control_all_ran": 26,
-          "both": 26,
-          "agent_only": 7,
+          "pairs": 42,
+          "agent_all_ran": 23,
+          "control_all_ran": 20,
+          "both": 20,
+          "agent_only": 3,
           "control_only": 0,
-          "neither": 32,
+          "neither": 19,
           "difference": {
-            "points": 10.8,
-            "pm": 7.6
+            "points": 7.1,
+            "pm": 7.9
           }
         },
         {
           "agent": "all",
           "headline_rows": 583,
-          "pairs": 281,
-          "agent_all_ran": 153,
-          "control_all_ran": 142,
-          "both": 127,
-          "agent_only": 26,
-          "control_only": 15,
-          "neither": 113,
+          "pairs": 214,
+          "agent_all_ran": 120,
+          "control_all_ran": 112,
+          "both": 100,
+          "agent_only": 20,
+          "control_only": 12,
+          "neither": 82,
           "difference": {
-            "points": 3.9,
-            "pm": 4.5
+            "points": 3.7,
+            "pm": 5.2
           }
         }
       ],
@@ -590,39 +647,39 @@
         ],
         "agent_rows_by_control_columns": [
           [
-            127,
-            8,
-            2,
-            5,
-            11
-          ],
-          [
-            1,
+            100,
             4,
-            1,
             0,
-            0
+            6,
+            10
           ],
           [
             2,
             3,
-            4,
-            2,
+            0,
+            0,
             0
           ],
           [
-            7,
+            2,
+            1,
+            2,
+            0,
+            0
+          ],
+          [
+            4,
             0,
             0,
-            50,
+            35,
             6
           ],
           [
-            5,
-            1,
+            4,
+            2,
             0,
             0,
-            42
+            33
           ]
         ]
       }
