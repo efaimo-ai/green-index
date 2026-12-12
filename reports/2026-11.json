@@ -323,20 +323,33 @@
       "seed": 20261207,
       "max_examined_per_repository": 8,
       "measured_from": "2026-12-12T14:14:50.837Z",
-      "measured_to": "2026-12-12T18:58:50.850Z",
-      "rule": 2
+      "measured_to": "2026-12-12T23:40:58.597Z",
+      "rule": 3
     },
     "repositories": {
       "population": 582,
-      "with_control": 213,
+      "with_control": 211,
       "without": {
         "not_searchable": 3,
         "no_candidate": 252,
         "none_passed": 47,
-        "only_commit_marked": 67
+        "only_commit_marked": 69
       },
-      "with_commit_marked": 105,
-      "with_both": 38
+      "with_commit_marked": 106,
+      "with_both": 37,
+      "stopped_at_limit": 34
+    },
+    "other_ai_in_commits": {
+      "control_prs": 10,
+      "by_tool": {
+        "Antigravity": 2,
+        "an unnamed AI": 2,
+        "opencode": 2,
+        "Factory Droid": 1,
+        "Grok": 1,
+        "Hermes Agent": 1,
+        "Mistral Vibe": 1
+      }
     },
     "merged": {
       "read": 74171,
@@ -345,7 +358,7 @@
       "not_a_person": 3491,
       "opened_by_an_app": 1162,
       "candidates": 19991,
-      "examined": 867,
+      "examined": 875,
       "agent_mark_by_agent": {
         "copilot": 2157,
         "devin": 6772,
@@ -372,29 +385,29 @@
         }
       ],
       "commit_mark_by_agent": {
-        "copilot": 80,
+        "copilot": 81,
         "devin": 19,
         "jules": 3,
-        "cursor": 48,
-        "codex": 2,
-        "claude-code": 116
+        "cursor": 50,
+        "codex": 6,
+        "claude-code": 115
       },
-      "commit_mark": 268,
-      "commits_read": 481
+      "commit_mark": 274,
+      "commits_read": 485
     },
     "examined_by_reason": {
-      "kept": 213,
+      "kept": 211,
       "no vitest/jest/pytest for the changed test files": 26,
-      "agent mark in a commit (claude-code)": 116,
+      "agent mark in a commit (claude-code)": 115,
       "agent mark in a commit (devin)": 19,
-      "no test file in diff": 360,
-      "agent mark in a commit (copilot)": 80,
-      "agent mark in a commit (cursor)": 48,
+      "no test file in diff": 364,
+      "agent mark in a commit (copilot)": 81,
+      "agent mark in a commit (cursor)": 50,
       "agent mark in a commit (jules)": 3,
-      "agent mark in a commit (codex)": 2
+      "agent mark in a commit (codex)": 6
     },
     "logs": {
-      "tried": 1495,
+      "tried": 1491,
       "not_served": 73,
       "by_status": {
         "404": 73
@@ -403,18 +416,18 @@
     "unanswered_calls": 0,
     "unpaired": {
       "control": {
-        "n": 213,
-        "all_ran": 112,
+        "n": 211,
+        "all_ran": 111,
         "some_ran": 10,
         "none_ran": 2,
         "no_test_job": 40,
-        "undecided": 49,
+        "undecided": 48,
         "merged_red": 8,
         "all_ran_share": {
           "pct": 52.6,
-          "pm": 6.7
+          "pm": 6.8
         },
-        "decided": 124,
+        "decided": 123,
         "none_ran_among_decided": {
           "n": 2,
           "pct": 1.6,
@@ -422,36 +435,36 @@
         },
         "no_trace": {
           "n": 42,
-          "pct": 19.7,
+          "pct": 19.9,
           "pm": 5.4
         },
         "undecided_by_reason": {
-          "ran, rest unknown": 11,
+          "ran, rest unknown": 10,
           "quiet log": 31,
           "logs unavailable": 7
         }
       },
       "agents_same_repositories": {
-        "n": 214,
-        "all_ran": 120,
+        "n": 212,
+        "all_ran": 118,
         "some_ran": 5,
         "none_ran": 5,
         "no_test_job": 45,
         "undecided": 39,
         "merged_red": 7,
         "all_ran_share": {
-          "pct": 56.1,
+          "pct": 55.7,
           "pm": 6.7
         },
-        "decided": 130,
+        "decided": 128,
         "none_ran_among_decided": {
           "n": 5,
-          "pct": 3.8,
-          "pm": 3.3
+          "pct": 3.9,
+          "pm": 3.4
         },
         "no_trace": {
           "n": 50,
-          "pct": 23.4,
+          "pct": 23.6,
           "pm": 5.8
         },
         "undecided_by_reason": {
@@ -461,27 +474,27 @@
         }
       },
       "agents_other_repositories": {
-        "n": 369,
-        "all_ran": 155,
+        "n": 371,
+        "all_ran": 157,
         "some_ran": 9,
         "none_ran": 19,
         "no_test_job": 122,
         "undecided": 64,
         "merged_red": 8,
         "all_ran_share": {
-          "pct": 42,
+          "pct": 42.3,
           "pm": 5
         },
-        "decided": 183,
+        "decided": 185,
         "none_ran_among_decided": {
           "n": 19,
-          "pct": 10.4,
+          "pct": 10.3,
           "pm": 4.4
         },
         "no_trace": {
           "n": 141,
-          "pct": 38.2,
-          "pm": 5
+          "pct": 38,
+          "pm": 4.9
         },
         "undecided_by_reason": {
           "ran, rest unknown": 3,
@@ -490,15 +503,15 @@
         }
       },
       "control_commit_marked": {
-        "n": 105,
+        "n": 106,
         "all_ran": 52,
         "some_ran": 7,
         "none_ran": 5,
         "no_test_job": 25,
-        "undecided": 16,
+        "undecided": 17,
         "merged_red": 0,
         "all_ran_share": {
-          "pct": 49.5,
+          "pct": 49.1,
           "pm": 9.6
         },
         "decided": 64,
@@ -509,41 +522,41 @@
         },
         "no_trace": {
           "n": 30,
-          "pct": 28.6,
-          "pm": 8.7
+          "pct": 28.3,
+          "pm": 8.6
         },
         "undecided_by_reason": {
-          "ran, rest unknown": 2,
+          "ran, rest unknown": 3,
           "quiet log": 13,
           "logs unavailable": 1
         },
         "mark_by_agent": {
-          "copilot": 27,
+          "copilot": 28,
           "devin": 7,
           "jules": 2,
           "cursor": 20,
-          "codex": 2,
-          "claude-code": 47
+          "codex": 3,
+          "claude-code": 46
         }
       }
     },
     "paired": {
-      "pairs": 214,
-      "repositories": 213,
+      "pairs": 212,
+      "repositories": 211,
       "rows": [
         {
           "agent": "copilot",
           "headline_rows": 101,
           "pairs": 36,
           "agent_all_ran": 18,
-          "control_all_ran": 20,
-          "both": 15,
-          "agent_only": 3,
+          "control_all_ran": 21,
+          "both": 16,
+          "agent_only": 2,
           "control_only": 5,
           "neither": 13,
           "difference": {
-            "points": -5.6,
-            "pm": 15.5
+            "points": -8.3,
+            "pm": 14.3
           }
         },
         {
@@ -579,16 +592,16 @@
         {
           "agent": "cursor",
           "headline_rows": 127,
-          "pairs": 55,
-          "agent_all_ran": 37,
-          "control_all_ran": 32,
-          "both": 32,
+          "pairs": 53,
+          "agent_all_ran": 35,
+          "control_all_ran": 30,
+          "both": 30,
           "agent_only": 5,
           "control_only": 0,
           "neither": 18,
           "difference": {
-            "points": 9.1,
-            "pm": 7.7
+            "points": 9.4,
+            "pm": 7.9
           }
         },
         {
@@ -624,16 +637,16 @@
         {
           "agent": "all",
           "headline_rows": 583,
-          "pairs": 214,
-          "agent_all_ran": 120,
-          "control_all_ran": 112,
-          "both": 100,
-          "agent_only": 20,
+          "pairs": 212,
+          "agent_all_ran": 118,
+          "control_all_ran": 111,
+          "both": 99,
+          "agent_only": 19,
           "control_only": 12,
           "neither": 82,
           "difference": {
-            "points": 3.7,
-            "pm": 5.2
+            "points": 3.3,
+            "pm": 5.1
           }
         }
       ],
@@ -647,11 +660,11 @@
         ],
         "agent_rows_by_control_columns": [
           [
-            100,
+            99,
             4,
             0,
             6,
-            10
+            9
           ],
           [
             2,

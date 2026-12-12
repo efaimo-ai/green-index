@@ -468,7 +468,13 @@
 {"agent":"control","draw":5,"repo":"hyperlocalise/hyperlocalise","pr":3346,"reason":"agent mark in a commit (cursor)"}
 {"agent":"control","draw":6,"repo":"hyperlocalise/hyperlocalise","pr":3322,"reason":"kept"}
 {"agent":"control","draw":0,"repo":"ch-leon/nrl-sim","pr":897,"reason":"agent mark in a commit (codex)"}
-{"agent":"control","draw":1,"repo":"ch-leon/nrl-sim","pr":922,"reason":"kept"}
+{"agent":"control","draw":1,"repo":"ch-leon/nrl-sim","pr":922,"reason":"agent mark in a commit (codex)"}
+{"agent":"control","draw":2,"repo":"ch-leon/nrl-sim","pr":457,"reason":"no test file in diff"}
+{"agent":"control","draw":3,"repo":"ch-leon/nrl-sim","pr":906,"reason":"no test file in diff"}
+{"agent":"control","draw":4,"repo":"ch-leon/nrl-sim","pr":896,"reason":"agent mark in a commit (codex)"}
+{"agent":"control","draw":5,"repo":"ch-leon/nrl-sim","pr":930,"reason":"agent mark in a commit (codex)"}
+{"agent":"control","draw":6,"repo":"ch-leon/nrl-sim","pr":893,"reason":"no test file in diff"}
+{"agent":"control","draw":7,"repo":"ch-leon/nrl-sim","pr":910,"reason":"no test file in diff"}
 {"agent":"control","draw":0,"repo":"n8io/baseline","pr":788,"reason":"agent mark in a commit (claude-code)"}
 {"agent":"control","draw":1,"repo":"n8io/baseline","pr":768,"reason":"agent mark in a commit (claude-code)"}
 {"agent":"control","draw":2,"repo":"n8io/baseline","pr":763,"reason":"no test file in diff"}
@@ -502,7 +508,8 @@
 {"agent":"control","draw":3,"repo":"cogniumhq/cognium-dev","pr":1473,"reason":"agent mark in a commit (claude-code)"}
 {"agent":"control","draw":4,"repo":"cogniumhq/cognium-dev","pr":1498,"reason":"agent mark in a commit (claude-code)"}
 {"agent":"control","draw":5,"repo":"cogniumhq/cognium-dev","pr":1182,"reason":"agent mark in a commit (claude-code)"}
-{"agent":"control","draw":6,"repo":"cogniumhq/cognium-dev","pr":1467,"reason":"kept"}
+{"agent":"control","draw":6,"repo":"cogniumhq/cognium-dev","pr":1467,"reason":"agent mark in a commit (cursor)"}
+{"agent":"control","draw":7,"repo":"cogniumhq/cognium-dev","pr":1269,"reason":"agent mark in a commit (cursor)"}
 {"agent":"control","draw":0,"repo":"MyEdO/game","pr":3211,"reason":"agent mark in a commit (claude-code)"}
 {"agent":"control","draw":1,"repo":"MyEdO/game","pr":5380,"reason":"kept"}
 {"agent":"control","draw":0,"repo":"Fifty5D/B-UH-AllianceAuth","pr":95,"reason":"kept"}
@@ -662,7 +669,8 @@
 {"agent":"control","draw":0,"repo":"U2SG/CodexMobile","pr":58,"reason":"kept"}
 {"agent":"control","draw":0,"repo":"Withso/zeros","pr":1297,"reason":"no test file in diff"}
 {"agent":"control","draw":1,"repo":"Withso/zeros","pr":851,"reason":"kept"}
-{"agent":"control","draw":0,"repo":"kwizzlesurp10-ctrl/x402-mcp","pr":852,"reason":"kept"}
+{"agent":"control","draw":0,"repo":"kwizzlesurp10-ctrl/x402-mcp","pr":852,"reason":"agent mark in a commit (copilot)"}
+{"agent":"control","draw":1,"repo":"kwizzlesurp10-ctrl/x402-mcp","pr":808,"reason":"kept"}
 {"agent":"control","draw":0,"repo":"KrystsiaK/synarava-jewelry","pr":399,"reason":"agent mark in a commit (cursor)"}
 {"agent":"control","draw":0,"repo":"check-technologies/mcp-server-check","pr":183,"reason":"kept"}
 {"agent":"control","draw":0,"repo":"gaofeng21cn/opl-dsh","pr":151,"reason":"kept"}
@@ -853,7 +861,7 @@
 {"agent":"control","draw":2,"repo":"unxmaal/SoHoT","pr":2207,"reason":"agent mark in a commit (claude-code)"}
 {"agent":"control","draw":3,"repo":"unxmaal/SoHoT","pr":2208,"reason":"agent mark in a commit (claude-code)"}
 {"agent":"control","draw":0,"repo":"samsolomon/sim-atlanta","pr":65,"reason":"kept"}
-{"agent":"control","draw":0,"repo":"korial29/tiny-fps","pr":326,"reason":"agent mark in a commit (claude-code)"}
+{"agent":"control","draw":0,"repo":"korial29/tiny-fps","pr":326,"reason":"agent mark in a commit (codex)"}
 {"agent":"control","draw":1,"repo":"korial29/tiny-fps","pr":324,"reason":"kept"}
 {"agent":"control","draw":0,"repo":"Francis1998/agentic-career-search","pr":343,"reason":"agent mark in a commit (copilot)"}
 {"agent":"control","draw":1,"repo":"Francis1998/agentic-career-search","pr":348,"reason":"no test file in diff"}
