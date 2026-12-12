@@ -95,6 +95,7 @@ if (crun?.complete) {
   if (!cs.length || cs.length !== crun.agents.control.kept || apart || crun.sample.seed !== seed) { console.error(`${month}: the control does not match the archive: ${cs.length} rows for ${crun.agents.control.kept} kept, ${apart} repositories on one side only, seed ${crun.sample.seed}`); process.exit(1); }
   const of = new Map(cs.map((k) => [k.repo, k]));
   const same = heads.filter((k) => of.has(k.repo)); // the headline rows whose repository has a control PR
+  const rest = heads.filter((k) => !of.has(k.repo)); // and those whose repository has none: the headline is the two together
   const pairs = same.map((k) => ({ repo: k.repo, agent: k.agent, a: k, c: of.get(k.repo) }));
   const ran = is('all ran');
   const cell = (agent, ps) => {
@@ -135,6 +136,7 @@ if (crun?.complete) {
       ...head('sample', 'PRs counted'),
       line('Opened by a person\'s account, no agent mark', cs),
       line(`Agent PRs of the same ${cs.length} repositories (headline rows)`, same),
+      line(`Agent PRs of the other ${new Set(rest.map((k) => k.repo)).size} repositories (headline rows)`, rest),
       '',
       ...notes(cs),
       '',
@@ -163,11 +165,12 @@ if (crun?.complete) {
       examined_by_reason: reasons,
       logs: { tried: crun.logs.tried, not_served: clost, by_status: Object.fromEntries(Object.entries(crun.logs.by_status).filter(([st]) => st !== '200')) },
       unanswered_calls: crun.api_calls.unanswered,
-      unpaired: { control: null, agents_same_repositories: null }, // filled below, once counts() and block() exist
+      unpaired: { control: null, agents_same_repositories: null, agents_other_repositories: null }, // filled below, once counts() and block() exist
       paired: { pairs: pairs.length, repositories: cs.length, rows: cells, classes: { groups: GROUPS, agent_rows_by_control_columns: cross } },
       method: 'difference = mean over pairs of (agent PR all ran) minus (control PR all ran), percentage points; 95% interval from linearized variance with repositories as clusters, normal approximation',
     },
     same,
+    rest,
   };
 }
 
@@ -250,7 +253,7 @@ const J = {
 };
 if (control) {
   const one = (ks) => { const b = block(ks); return { ...b.rows.at(-1), agent: undefined, decided: b.decided, none_ran_among_decided: b.none_ran_among_decided, no_trace: b.no_trace, undecided_by_reason: b.undecided_by_reason }; };
-  control.json.unpaired = { control: one(control.rows), agents_same_repositories: one(control.same) };
+  control.json.unpaired = { control: one(control.rows), agents_same_repositories: one(control.same), agents_other_repositories: one(control.rest) };
   J.control = control.json;
 }
 fs.writeFileSync(path.join(HERE, 'reports', `${month}.json`), `${JSON.stringify(J, null, 2)}\n`);

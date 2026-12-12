@@ -439,6 +439,35 @@
           "quiet log": 36,
           "logs unavailable": 8
         }
+      },
+      "agents_other_repositories": {
+        "n": 302,
+        "all_ran": 122,
+        "some_ran": 8,
+        "none_ran": 13,
+        "no_test_job": 104,
+        "undecided": 55,
+        "merged_red": 7,
+        "all_ran_share": {
+          "pct": 40.4,
+          "pm": 5.5
+        },
+        "decided": 143,
+        "none_ran_among_decided": {
+          "n": 13,
+          "pct": 9.1,
+          "pm": 4.7
+        },
+        "no_trace": {
+          "n": 117,
+          "pct": 38.7,
+          "pm": 5.5
+        },
+        "undecided_by_reason": {
+          "ran, rest unknown": 3,
+          "quiet log": 50,
+          "logs unavailable": 2
+        }
       }
     },
     "paired": {
