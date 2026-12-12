@@ -317,5 +317,287 @@
         "of": 150
       }
     }
+  },
+  "control": {
+    "sample": {
+      "seed": 20261207,
+      "max_examined_per_repository": 8,
+      "measured_from": "2026-12-12T14:14:50.837Z",
+      "measured_to": "2026-12-12T16:29:28.467Z"
+    },
+    "repositories": {
+      "population": 582,
+      "with_control": 280,
+      "without": {
+        "not_searchable": 3,
+        "no_candidate": 252,
+        "none_passed": 47
+      }
+    },
+    "merged": {
+      "read": 74171,
+      "cut_short": 0,
+      "agent_mark": 49527,
+      "not_a_person": 3491,
+      "opened_by_an_app": 1162,
+      "candidates": 19991,
+      "examined": 569,
+      "agent_mark_by_agent": {
+        "copilot": 2157,
+        "devin": 6772,
+        "jules": 565,
+        "cursor": 7306,
+        "codex": 3862,
+        "claude-code": 28865
+      },
+      "apps_in_three_or_more_repositories": [
+        {
+          "app": "capy-ai",
+          "prs": 600,
+          "repositories": 5
+        },
+        {
+          "app": "meta-muse-ai",
+          "prs": 54,
+          "repositories": 5
+        },
+        {
+          "app": "antigravity-for-github",
+          "prs": 24,
+          "repositories": 3
+        }
+      ]
+    },
+    "examined_by_reason": {
+      "kept": 280,
+      "no vitest/jest/pytest for the changed test files": 16,
+      "no test file in diff": 273
+    },
+    "logs": {
+      "tried": 1328,
+      "not_served": 65,
+      "by_status": {
+        "404": 65
+      }
+    },
+    "unanswered_calls": 0,
+    "unpaired": {
+      "control": {
+        "n": 280,
+        "all_ran": 142,
+        "some_ran": 16,
+        "none_ran": 7,
+        "no_test_job": 56,
+        "undecided": 59,
+        "merged_red": 7,
+        "all_ran_share": {
+          "pct": 50.7,
+          "pm": 5.9
+        },
+        "decided": 165,
+        "none_ran_among_decided": {
+          "n": 7,
+          "pct": 4.2,
+          "pm": 3.1
+        },
+        "no_trace": {
+          "n": 63,
+          "pct": 22.5,
+          "pm": 4.9
+        },
+        "undecided_by_reason": {
+          "ran, rest unknown": 12,
+          "quiet log": 40,
+          "logs unavailable": 7
+        }
+      },
+      "agents_same_repositories": {
+        "n": 281,
+        "all_ran": 153,
+        "some_ran": 6,
+        "none_ran": 11,
+        "no_test_job": 63,
+        "undecided": 48,
+        "merged_red": 8,
+        "all_ran_share": {
+          "pct": 54.4,
+          "pm": 5.9
+        },
+        "decided": 170,
+        "none_ran_among_decided": {
+          "n": 11,
+          "pct": 6.5,
+          "pm": 3.7
+        },
+        "no_trace": {
+          "n": 74,
+          "pct": 26.3,
+          "pm": 5.2
+        },
+        "undecided_by_reason": {
+          "ran, rest unknown": 4,
+          "quiet log": 36,
+          "logs unavailable": 8
+        }
+      }
+    },
+    "paired": {
+      "pairs": 281,
+      "repositories": 280,
+      "rows": [
+        {
+          "agent": "copilot",
+          "headline_rows": 101,
+          "pairs": 59,
+          "agent_all_ran": 30,
+          "control_all_ran": 34,
+          "both": 28,
+          "agent_only": 2,
+          "control_only": 6,
+          "neither": 23,
+          "difference": {
+            "points": -6.8,
+            "pm": 9.3
+          }
+        },
+        {
+          "agent": "devin",
+          "headline_rows": 120,
+          "pairs": 48,
+          "agent_all_ran": 24,
+          "control_all_ran": 21,
+          "both": 19,
+          "agent_only": 5,
+          "control_only": 2,
+          "neither": 22,
+          "difference": {
+            "points": 6.3,
+            "pm": 10.8
+          }
+        },
+        {
+          "agent": "jules",
+          "headline_rows": 42,
+          "pairs": 18,
+          "agent_all_ran": 9,
+          "control_all_ran": 8,
+          "both": 7,
+          "agent_only": 2,
+          "control_only": 1,
+          "neither": 8,
+          "difference": {
+            "points": 5.6,
+            "pm": 19.2
+          }
+        },
+        {
+          "agent": "cursor",
+          "headline_rows": 127,
+          "pairs": 67,
+          "agent_all_ran": 43,
+          "control_all_ran": 40,
+          "both": 37,
+          "agent_only": 6,
+          "control_only": 3,
+          "neither": 21,
+          "difference": {
+            "points": 4.5,
+            "pm": 8.8
+          }
+        },
+        {
+          "agent": "codex",
+          "headline_rows": 43,
+          "pairs": 24,
+          "agent_all_ran": 14,
+          "control_all_ran": 13,
+          "both": 10,
+          "agent_only": 4,
+          "control_only": 3,
+          "neither": 7,
+          "difference": {
+            "points": 4.2,
+            "pm": 22
+          }
+        },
+        {
+          "agent": "claude-code",
+          "headline_rows": 150,
+          "pairs": 65,
+          "agent_all_ran": 33,
+          "control_all_ran": 26,
+          "both": 26,
+          "agent_only": 7,
+          "control_only": 0,
+          "neither": 32,
+          "difference": {
+            "points": 10.8,
+            "pm": 7.6
+          }
+        },
+        {
+          "agent": "all",
+          "headline_rows": 583,
+          "pairs": 281,
+          "agent_all_ran": 153,
+          "control_all_ran": 142,
+          "both": 127,
+          "agent_only": 26,
+          "control_only": 15,
+          "neither": 113,
+          "difference": {
+            "points": 3.9,
+            "pm": 4.5
+          }
+        }
+      ],
+      "classes": {
+        "groups": [
+          "all ran",
+          "some ran",
+          "none ran",
+          "no test job",
+          "undecided"
+        ],
+        "agent_rows_by_control_columns": [
+          [
+            127,
+            8,
+            2,
+            5,
+            11
+          ],
+          [
+            1,
+            4,
+            1,
+            0,
+            0
+          ],
+          [
+            2,
+            3,
+            4,
+            2,
+            0
+          ],
+          [
+            7,
+            0,
+            0,
+            50,
+            6
+          ],
+          [
+            5,
+            1,
+            0,
+            0,
+            42
+          ]
+        ]
+      }
+    },
+    "method": "difference = mean over pairs of (agent PR all ran) minus (control PR all ran), percentage points; 95% interval from linearized variance with repositories as clusters, normal approximation"
   }
 }
