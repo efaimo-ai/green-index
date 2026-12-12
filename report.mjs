@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // Monthly Green Index from the daily archive. Aggregate numbers only: no repository, PR number or person.
 //
-//   node report.mjs --month YYYY-MM   writes reports/YYYY-MM.md (without --month: the previous UTC month)
+//   node report.mjs --month YYYY-MM   writes reports/YYYY-MM.md and .json (without --month: the previous UTC month)
+//
+// With a finished control sample in control/YYYY/MM/ (green.mjs --control) the report gains a section and the JSON a
+// `control` block; without one, or with one still running, both are what they were.
 //
 // A month with no archived PR is an error, not an empty report.
 import fs from 'node:fs';
@@ -39,27 +42,23 @@ const decided = is('all ran', 'some ran', 'none ran');
 const pct = (a, b) => (b ? `${((100 * a) / b).toFixed(1)}%` : '-');
 // A share with its 95% interval, repositories as clusters: one repository drawn on many days is not that many
 // independent PRs. Ratio estimator, linearized variance with G/(G-1), normal approximation (rough for small counts).
-// shareN is the share as numbers (what reports/YYYY-MM.json carries); share prints the same two numbers.
-const shareN = (ks, yes) => {
+// shareN is the share as numbers (what reports/YYYY-MM.json carries); share prints the same two numbers. A share is
+// the mean of 0 and 1; meanN takes any value per row (the paired difference of the control section is -1, 0 or 1).
+const meanN = (ks, val) => {
   if (!ks.length) return null;
-  const g = new Map(); for (const k of ks) { const c = g.get(k.repo) || [0, 0]; c[0] += yes(k) ? 1 : 0; c[1]++; g.set(k.repo, c); }
-  const p = ks.filter(yes).length / ks.length;
+  const g = new Map(); for (const k of ks) { const c = g.get(k.repo) || [0, 0]; c[0] += val(k); c[1]++; g.set(k.repo, c); }
+  const p = ks.reduce((a, k) => a + val(k), 0) / ks.length;
   const ss = [...g.values()].reduce((a, [hits, n]) => a + (hits - p * n) ** 2, 0);
   return { pct: +(100 * p).toFixed(1), pm: g.size > 1 ? +((196 * Math.sqrt((g.size / (g.size - 1)) * ss)) / ks.length).toFixed(1) : null };
 };
+const shareN = (ks, yes) => meanN(ks, (k) => (yes(k) ? 1 : 0));
 const share = (ks, yes) => {
   const s = shareN(ks, yes);
   return s ? `${s.pct.toFixed(1)}%${s.pm === null ? '' : ` ±${s.pm.toFixed(1)}`}` : '-';
 };
-const table = (ks, counted) => {
-  const line = (name, xs) => `| ${name} | ${xs.length} | ${xs.filter(is('all ran')).length} | ${xs.filter(is('some ran')).length} | ${xs.filter(is('none ran')).length} | ${xs.filter(is('no test job found')).length} | ${xs.filter(is(...UNDECIDED)).length} | ${xs.filter((k) => k.merged_red).length} | ${share(xs, is('all ran'))} |`;
-  return [
-    `| agent | ${counted} | all ran | some ran | none ran | no test job | undecided | merged with a failing test job | all ran, share ±95% |`,
-    '|---|---|---|---|---|---|---|---|---|',
-    ...AGENTS.map(([id, name]) => line(name, ks.filter((k) => k.agent === id))),
-    line('All', ks),
-  ];
-};
+const line = (name, xs) => `| ${name} | ${xs.length} | ${xs.filter(is('all ran')).length} | ${xs.filter(is('some ran')).length} | ${xs.filter(is('none ran')).length} | ${xs.filter(is('no test job found')).length} | ${xs.filter(is(...UNDECIDED)).length} | ${xs.filter((k) => k.merged_red).length} | ${share(xs, is('all ran'))} |`;
+const head = (first, counted) => [`| ${first} | ${counted} | all ran | some ran | none ran | no test job | undecided | merged with a failing test job | all ran, share ±95% |`, '|---|---|---|---|---|---|---|---|---|'];
+const table = (ks, counted) => [...head('agent', counted), ...AGENTS.map(([id, name]) => line(name, ks.filter((k) => k.agent === id))), line('All', ks)];
 const notes = (ks) => {
   const dec = ks.filter(decided); const n = (c) => ks.filter(is(c)).length; const red = ks.filter((k) => k.merged_red).length;
   return [
@@ -80,6 +79,97 @@ const byStatus = {}; for (const d of meta) for (const [s, c] of Object.entries(d
 const tried = meta.reduce((a, d) => a + d.logs.tried, 0); const lost = tried - (byStatus[200] || 0);
 const blocked = rows.filter((k) => UNDECIDED.includes(k.class) && Object.values(k.file_status).includes('unreadable')).length;
 const num = (x) => x.toLocaleString('en-US');
+
+// The control sample (green.mjs --control): in each repository behind the headline rows, one PR that a person's account
+// opened and that carries none of the six agents' marks, kept and classed by the code that measures the agents' PRs.
+// It is reported only once its run.json says the run finished; until then this report is what it was without it.
+const cdir = path.join(HERE, 'control', y, m);
+const crun = fs.existsSync(path.join(cdir, 'run.json')) ? JSON.parse(fs.readFileSync(path.join(cdir, 'run.json'), 'utf8')) : null;
+let control = null;
+if (crun?.complete) {
+  const cs = fs.readFileSync(path.join(cdir, 'prs.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const cands = fs.readFileSync(path.join(cdir, 'candidates.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const looked = new Set(crun.frame.map((f) => f.repo)); const behind = new Set(heads.map((k) => k.repo));
+  const apart = [...behind].filter((r) => !looked.has(r)).length + [...looked].filter((r) => !behind.has(r)).length;
+  // a control taken from other repositories, with another seed, or with rows missing is not this month's control
+  if (!cs.length || cs.length !== crun.agents.control.kept || apart || crun.sample.seed !== seed) { console.error(`${month}: the control does not match the archive: ${cs.length} rows for ${crun.agents.control.kept} kept, ${apart} repositories on one side only, seed ${crun.sample.seed}`); process.exit(1); }
+  const of = new Map(cs.map((k) => [k.repo, k]));
+  const same = heads.filter((k) => of.has(k.repo)); // the headline rows whose repository has a control PR
+  const pairs = same.map((k) => ({ repo: k.repo, agent: k.agent, a: k, c: of.get(k.repo) }));
+  const ran = is('all ran');
+  const cell = (agent, ps) => {
+    const n = (f) => ps.filter(f).length; const d = meanN(ps, (p) => ran(p.a) - ran(p.c));
+    return { agent, headline_rows: (agent === 'all' ? heads : heads.filter((k) => k.agent === agent)).length, pairs: ps.length, agent_all_ran: n((p) => ran(p.a)), control_all_ran: n((p) => ran(p.c)), both: n((p) => ran(p.a) && ran(p.c)), agent_only: n((p) => ran(p.a) && !ran(p.c)), control_only: n((p) => !ran(p.a) && ran(p.c)), neither: n((p) => !ran(p.a) && !ran(p.c)), difference: d && { points: d.pct, pm: d.pm } };
+  };
+  const cells = [...AGENTS.map(([id]) => cell(id, pairs.filter((p) => p.agent === id))), cell('all', pairs)];
+  const GROUPS = ['all ran', 'some ran', 'none ran', 'no test job', 'undecided'];
+  const grp = (k) => (k.class === 'no test job found' ? 'no test job' : UNDECIDED.includes(k.class) ? 'undecided' : k.class);
+  const cross = GROUPS.map((a) => GROUPS.map((c) => pairs.filter((p) => grp(p.a) === a && grp(p.c) === c).length));
+  const without = crun.frame.filter((f) => f.kept === null);
+  const why = { not_searchable: without.filter((f) => f.search !== 200).length, no_candidate: without.filter((f) => f.search === 200 && !f.eligible).length, none_passed: without.filter((f) => f.search === 200 && f.eligible).length };
+  const sum = (f) => crun.frame.reduce((a, x) => a + f(x), 0);
+  const out = (re) => sum((f) => Object.entries(f.excluded).reduce((a, [k, v]) => a + (re.test(k) ? v : 0), 0));
+  const merged = { read: sum((f) => f.read), cut_short: crun.frame.filter((f) => f.read < f.merged).length, agent_mark: out(/^agent mark/), not_a_person: out(/^author is not/), opened_by_an_app: out(/^opened by an app/), candidates: sum((f) => f.eligible), examined: cands.length };
+  merged.agent_mark_by_agent = Object.fromEntries(AGENTS.map(([id]) => [id, out(new RegExp(`^agent mark \\(${id}\\)$`))]));
+  // an app is named only when it opened PRs in three or more of the repositories: a private app's name can be its owner's
+  const apps = {};
+  for (const f of crun.frame) for (const [k, v] of Object.entries(f.excluded)) { const slug = k.match(/^opened by an app \((.+)\)$/)?.[1]; if (slug) { apps[slug] ||= { app: slug, prs: 0, repositories: 0 }; apps[slug].prs += v; apps[slug].repositories++; } }
+  merged.apps_in_three_or_more_repositories = Object.values(apps).filter((a) => a.repositories >= 3).sort((a, b) => b.prs - a.prs);
+  const appsNamed = merged.apps_in_three_or_more_repositories.map((a) => `${a.app} ${num(a.prs)}`);
+  const reasons = {}; for (const c of cands) reasons[c.reason] = (reasons[c.reason] || 0) + 1;
+  const clost = crun.logs.tried - (crun.logs.by_status[200] || 0);
+  const pop = crun.repositories.population;
+  const name = Object.fromEntries([...AGENTS, ['all', 'All']]);
+  const diff = (d) => (d ? `${d.points > 0 ? '+' : ''}${d.points.toFixed(1)}${d.pm === null ? '' : ` ±${d.pm.toFixed(1)}`}` : '-');
+  control = {
+    rows: cs,
+    md: [
+      '## PRs opened by a person\'s account in the same repositories',
+      '',
+      `A control sample, taken by \`node green.mjs --control ${month}\` into \`control/${y}/${m}/\`. In each of the ${pop} repositories behind the headline count, the PRs merged in ${month} (UTC) whose author is a person's account, that no GitHub App opened and that carry none of the six agents' marks were put in seeded order, and the first of at most ${crun.sample.max_examine} to pass the agent sample's rule (its diff adds or changes a test file that vitest, jest or pytest collects by default, in a repository configured for that runner at the PR base) was measured by the same code. One PR per repository. The person may have used an AI tool: the sample says who opened the PR, not who wrote the code.`,
+      '',
+      `- Repositories with a control PR: ${cs.length} of ${pop}. Of the other ${without.length}: ${why.no_candidate} merged no such PR in the month, ${why.none_passed} merged some but none of those examined passed the rule, ${why.not_searchable} could not be searched.`,
+      `- PRs these repositories merged in the month, as far as the search served them: ${num(merged.read)}${merged.cut_short ? ` (cut short in ${merged.cut_short} repositories)` : ''}. Left out: ${num(merged.agent_mark)} with an agent's mark (${AGENTS.map(([id, nm]) => `${nm} ${num(merged.agent_mark_by_agent[id])}`).join(', ')}), ${num(merged.not_a_person)} whose author is not a person's account, ${num(merged.opened_by_an_app)} that another app opened${appsNamed.length ? ` (in three or more repositories: ${appsNamed.join(', ')})` : ''}. Candidates: ${num(merged.candidates)}, of which ${num(merged.examined)} were examined: ${cs.length} kept, ${reasons['no test file in diff'] || 0} with no test file in the diff, ${reasons['no vitest/jest/pytest for the changed test files'] || 0} with a test file and no vitest, jest or pytest configured for it, ${cands.length - cs.length - (reasons['no test file in diff'] || 0) - (reasons['no vitest/jest/pytest for the changed test files'] || 0)} that could not be read.`,
+      `- Job logs GitHub did not serve when the control was measured (${crun.measured_from.slice(0, 10)} to ${crun.measured_to.slice(0, 10)}): ${num(clost)} of ${num(crun.logs.tried)}${clost ? ` (${Object.entries(crun.logs.by_status).filter(([st]) => st !== '200').map(([st, c]) => `HTTP ${st} ${c}`).join(', ')})` : ''}.${crun.api_calls.unanswered ? ` API calls that got no answer and were accepted as such: ${crun.api_calls.unanswered}.` : ''}`,
+      '',
+      ...head('sample', 'PRs counted'),
+      line('Opened by a person\'s account, no agent mark', cs),
+      line(`Agent PRs of the same ${cs.length} repositories (headline rows)`, same),
+      '',
+      ...notes(cs),
+      '',
+      '### Paired by repository',
+      '',
+      `Each headline row beside the control PR of its repository: ${pairs.length} pairs over ${cs.length} repositories. A headline row has a pair only where its repository merged such a PR and one passed the rule, which is not a random part of the rows: the second column says how many of each agent's rows that is. A repository that two agents were drawn from gives two pairs with one control PR, so the intervals take the repository as the cluster.`,
+      '',
+      '| agent | headline rows | pairs | agent PR all ran | control PR all ran | both | agent PR only | control PR only | neither | agent minus control, points ±95% |',
+      '|---|---|---|---|---|---|---|---|---|---|',
+      ...cells.map((c) => `| ${name[c.agent]} | ${c.headline_rows} | ${c.pairs} | ${c.agent_all_ran} | ${c.control_all_ran} | ${c.both} | ${c.agent_only} | ${c.control_only} | ${c.neither} | ${diff(c.difference)} |`),
+      '',
+      'Method: the last column is the mean over the pairs of (agent PR all ran) minus (control PR all ran), in percentage points, with a 95% interval from the clustered variance used above (repositories as clusters, normal approximation, rough for small counts).',
+      '',
+      `Class of the agent PR (rows) against the class of its repository's control PR (columns), ${pairs.length} pairs:`,
+      '',
+      `| agent PR \\ control PR | ${GROUPS.join(' | ')} | total |`,
+      '|---|---|---|---|---|---|---|',
+      ...GROUPS.map((a, i) => `| ${a} | ${cross[i].join(' | ')} | ${cross[i].reduce((x, v) => x + v, 0)} |`),
+      `| total | ${GROUPS.map((_, j) => cross.reduce((x, r) => x + r[j], 0)).join(' | ')} | ${pairs.length} |`,
+      '',
+    ],
+    json: {
+      sample: { seed: crun.sample.seed, max_examined_per_repository: crun.sample.max_examine, measured_from: crun.measured_from, measured_to: crun.measured_to },
+      repositories: { population: pop, with_control: cs.length, without: why },
+      merged,
+      examined_by_reason: reasons,
+      logs: { tried: crun.logs.tried, not_served: clost, by_status: Object.fromEntries(Object.entries(crun.logs.by_status).filter(([st]) => st !== '200')) },
+      unanswered_calls: crun.api_calls.unanswered,
+      unpaired: { control: null, agents_same_repositories: null }, // filled below, once counts() and block() exist
+      paired: { pairs: pairs.length, repositories: cs.length, rows: cells, classes: { groups: GROUPS, agent_rows_by_control_columns: cross } },
+      method: 'difference = mean over pairs of (agent PR all ran) minus (control PR all ran), percentage points; 95% interval from linearized variance with repositories as clusters, normal approximation',
+    },
+    same,
+  };
+}
 
 const L = [
   `# Green Index, ${month}`,
@@ -107,6 +197,7 @@ const L = [
   ...notes(rows),
   `- Repositories: ${new Set(rows.map((k) => k.repo)).size} for ${rows.length} PRs. Most PRs from one repository: ${AGENTS.map(([id, name]) => { const ks = rows.filter((k) => k.agent === id); return `${name} ${most(ks)} of ${ks.length}`; }).join(', ')}.`,
   '',
+  ...(control ? control.md : []),
   '## Definitions',
   '',
   '- **PRs measured**: sampled PRs whose diff adds or changes a file that vitest, jest or pytest would collect by default, in a repository configured for that runner.',
@@ -121,7 +212,7 @@ const L = [
 // house style: the report and the evidence lines this repository wrote carry no en or em dash; the kept log lines are
 // other people's text and stay as they were (README "What is kept from a log")
 const DASH = new RegExp(`[${String.fromCodePoint(0x2013, 0x2014)}]`);
-const dashed = rows.filter((k) => Object.values(k.evidence).some((e) => e && DASH.test(e.line))).length;
+const dashed = [...rows, ...(control ? control.rows : [])].filter((k) => Object.values(k.evidence).some((e) => e && DASH.test(e.line))).length;
 if (DASH.test(L.join('\n')) || dashed) { console.error(`${month}: an en or em dash in the report or in ${dashed} PRs' evidence lines`); process.exit(1); }
 fs.mkdirSync(path.join(HERE, 'reports'), { recursive: true });
 fs.writeFileSync(path.join(HERE, 'reports', `${month}.md`), L.join('\n'));
@@ -157,5 +248,10 @@ const J = {
     most_from_one_repository: Object.fromEntries(AGENTS.map(([id]) => { const ks = rows.filter((k) => k.agent === id); return [id, { n: most(ks), of: ks.length }]; })),
   },
 };
+if (control) {
+  const one = (ks) => { const b = block(ks); return { ...b.rows.at(-1), agent: undefined, decided: b.decided, none_ran_among_decided: b.none_ran_among_decided, no_trace: b.no_trace, undecided_by_reason: b.undecided_by_reason }; };
+  control.json.unpaired = { control: one(control.rows), agents_same_repositories: one(control.same) };
+  J.control = control.json;
+}
 fs.writeFileSync(path.join(HERE, 'reports', `${month}.json`), `${JSON.stringify(J, null, 2)}\n`);
-console.log(`reports/${month}.md: ${rows.length} PRs over ${days.length} days, ${heads.length} counted once per repository per agent`);
+console.log(`reports/${month}.md: ${rows.length} PRs over ${days.length} days, ${heads.length} counted once per repository per agent${control ? `, ${control.rows.length} control PRs` : ''}`);
