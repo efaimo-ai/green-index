@@ -96,9 +96,15 @@ if (crun?.complete) {
   const apart = [...behind].filter((r) => !looked.has(r)).length + [...looked].filter((r) => !behind.has(r)).length;
   // A control taken from other repositories, with another seed or under another rule is not this month's control, and
   // neither is one whose rows and run.json disagree: run.json's per repository ledger says which PR each group kept.
+  // candidates.jsonl says why each examined PR was kept or dropped, so each row must be there under its own reason.
   const ledger = new Map(crun.frame.map((f) => [f.repo, f]));
+  const said = new Map(cands.map((c) => [`${c.repo}#${c.pr}`, c.reason])); const saidKept = cands.filter((c) => c.reason === 'kept').length;
   const off = [
-    crun.sample.rule !== 2 && `taken under rule ${crun.sample.rule || 1} and this report describes rule 2 (commits read): run green.mjs --control ${month} again`,
+    crun.sample.rule !== 3 && `taken under rule ${crun.sample.rule || 1} and this report describes rule 3 (commits read, by the shapes swept from the month): run green.mjs --control ${month} again`,
+    cs.some((k) => said.get(`${k.repo}#${k.pr}`) !== 'kept') && 'control: a row whose candidate line does not say kept',
+    saidKept !== cs.length && `control: ${cs.length} rows for ${saidKept} candidate lines that say kept`,
+    ms.some((k) => said.get(`${k.repo}#${k.pr}`) !== `agent mark in a commit (${k.mark?.agent})`) && 'control-marked: a row whose candidate line does not name the agent of its mark',
+    stored.some((k) => !(k.commits >= 1)) && 'a row with no commit read',
     crun.sample.seed !== seed && `seed ${crun.sample.seed}`,
     apart && `${apart} repositories on one side only`,
     !cs.length && 'no control row',
@@ -126,6 +132,12 @@ if (crun?.complete) {
   const grp = (k) => (k.class === 'no test job found' ? 'no test job' : UNDECIDED.includes(k.class) ? 'undecided' : k.class);
   const cross = GROUPS.map((a) => GROUPS.map((c) => pairs.filter((p) => grp(p.a) === a && grp(p.c) === c).length));
   const without = crun.frame.filter((f) => f.kept === null);
+  // where the examination ended at the limit with candidates left, "none passed" is about the ones examined only
+  const stopped = without.filter((f) => f.examined >= crun.sample.max_examine && f.eligible > f.examined).length;
+  // control PRs whose commits name an AI coding tool outside the six (green.mjs OTHER_AI): they stay in the control
+  const noted = cs.filter((k) => k.other_ai?.length); const toolCount = {};
+  for (const k of noted) for (const [tool] of k.other_ai) toolCount[tool] = (toolCount[tool] || 0) + 1;
+  const tools = Object.fromEntries(Object.entries(toolCount).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)));
   const why = { not_searchable: without.filter((f) => f.search !== 200).length, no_candidate: without.filter((f) => f.search === 200 && !f.eligible).length, none_passed: without.filter((f) => f.search === 200 && f.eligible && f.marked == null).length, only_commit_marked: without.filter((f) => f.marked != null).length };
   const sum = (f) => crun.frame.reduce((a, x) => a + f(x), 0);
   const out = (re) => sum((f) => Object.entries(f.excluded).reduce((a, [k, v]) => a + (re.test(k) ? v : 0), 0));
@@ -152,11 +164,12 @@ if (crun?.complete) {
     md: [
       '## PRs opened by a person\'s account in the same repositories',
       '',
-      `A control sample, taken by \`node green.mjs --control ${month}\` into \`control/${y}/${m}/\`. In each of the ${pop} repositories behind the headline count, the PRs merged in ${month} (UTC) whose author is a person's account, that no GitHub App opened and whose body carries none of the six agents' marks were put in seeded order, and at most ${crun.sample.max_examine} were examined by the code that measures the agent sample. The repository's control PR is the first that passes the agent sample's rule (its diff adds or changes a test file that vitest, jest or pytest collects by default, in a repository configured for that runner at the PR base) and has no agent's mark in a commit: none of its commits names one of the six agents as author, committer or co-author, or carries an agent's footer line. One PR per repository. The person may have used an AI tool: the sample says who opened the PR and what its commits name, not who wrote the code.`,
+      `A control sample, taken by \`node green.mjs --control ${month}\` into \`control/${y}/${m}/\`. In each of the ${pop} repositories behind the headline count, the PRs merged in ${month} (UTC) whose author is a person's account, that no GitHub App opened and whose body carries none of the six agents' marks were put in seeded order, and at most ${crun.sample.max_examine} were examined by the code that measures the agent sample. The repository's control PR is the first that passes the agent sample's rule (its diff adds or changes a test file that vitest, jest or pytest collects by default, in a repository configured for that runner at the PR base) and has no agent's mark in a commit: none of its commits names one of the six agents as author, committer or co-author (Copilot Autofix counts as Copilot), or carries a trailer line an agent's tool writes. A PR whose commits could not all be read is not taken. One PR per repository. The person may have used an AI tool: the sample says who opened the PR and what its commits name, not who wrote the code.`,
       '',
-      `- Repositories with a control PR: ${cs.length} of ${pop}. Of the other ${without.length}: ${why.no_candidate} merged no such PR in the month, ${why.none_passed} merged some but none of those examined passed the rule, ${why.only_commit_marked} had one or more pass the rule and each of those has an agent's mark in a commit, ${why.not_searchable} could not be searched.`,
+      `- Repositories with a control PR: ${cs.length} of ${pop}. Of the other ${without.length}: ${why.no_candidate} merged no such PR in the month, ${why.none_passed} merged some but none of those examined passed the rule, ${why.only_commit_marked} had one or more pass the rule and each of those has an agent's mark in a commit (${stopped} of these ${why.none_passed + why.only_commit_marked} stopped at the limit of ${crun.sample.max_examine} with candidates left), ${why.not_searchable} could not be searched.`,
       `- PRs these repositories merged in the month, as far as the search served them: ${num(merged.read)}${merged.cut_short ? ` (cut short in ${merged.cut_short} repositories)` : ''}. Left out: ${num(merged.agent_mark)} with an agent's mark (${AGENTS.map(([id, nm]) => `${nm} ${num(merged.agent_mark_by_agent[id])}`).join(', ')}), ${num(merged.not_a_person)} whose author is not a person's account, ${num(merged.opened_by_an_app)} that another app opened${appsNamed.length ? ` (in three or more repositories: ${appsNamed.join(', ')})` : ''}. Candidates: ${num(merged.candidates)}, of which ${num(merged.examined)} were examined: ${noFile} with no test file in the diff, ${noRunner} with a test file and no vitest, jest or pytest configured for it, ${cands.length - merged.commits_read - noFile - noRunner} that could not be read, ${merged.commits_read} that passed the rule.`,
       `- Commits of the ${merged.commits_read} that passed the rule: ${merged.commit_mark} have an agent's mark in a commit (${AGENTS.map(([id, nm]) => `${nm} ${merged.commit_mark_by_agent[id]}`).join(', ')}; a PR with more than one agent's is counted for the one most of its marked commits name) and are not control PRs. The other ${cs.length} are the control PRs.`,
+      `- The six agents are not every tool. Of the ${cs.length} control PRs, ${noted.length} have a commit that names an AI coding tool outside the six${noted.length ? ` (${Object.entries(tools).map(([t, c]) => `${t} ${c}`).join(', ')})` : ''}. They stay control PRs. The tools looked for are a list in \`green.mjs\` of the ones seen so far, not every tool there is.`,
       `- Job logs GitHub did not serve when these PRs were measured (${dates}): ${num(clost)} of ${num(crun.logs.tried)}${clost ? ` (${Object.entries(crun.logs.by_status).filter(([st]) => st !== '200').map(([st, c]) => `HTTP ${st} ${c}`).join(', ')})` : ''}.${crun.api_calls.unanswered ? ` API calls that got no answer and were accepted as such: ${crun.api_calls.unanswered}.` : ''}`,
       '',
       ...head('sample', 'PRs counted'),
@@ -189,7 +202,8 @@ if (crun?.complete) {
     ],
     json: {
       sample: { seed: crun.sample.seed, max_examined_per_repository: crun.sample.max_examine, measured_from: crun.measured_from, measured_to: crun.measured_to, rule: crun.sample.rule },
-      repositories: { population: pop, with_control: cs.length, without: why, with_commit_marked: ms.length, with_both: ms.filter((k) => of.has(k.repo)).length },
+      repositories: { population: pop, with_control: cs.length, without: why, with_commit_marked: ms.length, with_both: ms.filter((k) => of.has(k.repo)).length, stopped_at_limit: stopped },
+      other_ai_in_commits: { control_prs: noted.length, by_tool: tools },
       merged,
       examined_by_reason: reasons,
       logs: { tried: crun.logs.tried, not_served: clost, by_status: Object.fromEntries(Object.entries(crun.logs.by_status).filter(([st]) => st !== '200')) },
