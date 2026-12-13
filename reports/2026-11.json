@@ -45,6 +45,78 @@
       "name": "Claude Code"
     }
   ],
+  "revisions": [
+    {
+      "date": "2026-12-13",
+      "first_edition": "6bf8db6",
+      "first_edition_url": "https://github.com/efaimo-ai/green-index/blob/6bf8db6/reports/2026-11.md",
+      "read_by_hand": 40,
+      "changed_class": {
+        "agent": {
+          "n": 37,
+          "of": 760
+        },
+        "control": {
+          "n": 13,
+          "of": 211
+        },
+        "marked": {
+          "n": 7,
+          "of": 106
+        }
+      },
+      "agent_moves": {
+        "more_run": 19,
+        "undecided": 13,
+        "none_ran": 5
+      },
+      "headline": {
+        "all_ran": {
+          "old": 275,
+          "new": 285
+        },
+        "all_ran_share": {
+          "old": {
+            "pct": 47.2,
+            "pm": 4.1
+          },
+          "new": {
+            "pct": 48.9,
+            "pm": 4.1
+          }
+        },
+        "none_ran": {
+          "old": 24,
+          "new": 17
+        },
+        "no_trace": {
+          "old": {
+            "n": 191,
+            "pct": 32.8
+          },
+          "new": {
+            "n": 181,
+            "pct": 31
+          }
+        }
+      },
+      "paired_difference": {
+        "old": {
+          "points": 3.3,
+          "pm": 5.1
+        },
+        "new": {
+          "points": 2.4,
+          "pm": 4.8
+        }
+      },
+      "text": [
+        "This edition replaces the first one, published earlier the same day. That day 40 November PRs were read by hand from their whole logs without their class in view, and then every PR still none ran was read the same way. The readings found test files that ran and were not credited, so the rule changed: it now reads `node --test` command lines, file names a runner prints relative to a root it states, Cypress, pytest sessions stopped during collection, jest relayed by workspace runners, and Playwright runs that name no spec. A PR with more eligible jobs than the 40 logs read can no longer be none ran or no test job. The rules are in `README.md`, \"The 2026-11 audit\".",
+        "Every November row was judged again under the new rule, from its whole logs where GitHub still served them and from its kept lines otherwise. 37 of the 760 agent PRs changed class, as did 13 of the 211 control PRs and 7 of the 106 marked ones. Of the 37, 19 now credit more files as run, 13 became undecided because the logs read cannot show a file was absent, and 5 became none ran. In the headline count all ran went from 275 to 285 (47.2% ±4.1 to 48.9% ±4.1), none ran from 24 to 17, and the PRs with no trace of their changed tests in CI from 191 (32.8%) to 181 (31.0%). The paired difference with the control sample went from +3.3 ±5.1 to +2.4 ±4.8 points.",
+        "The first edition stays readable at https://github.com/efaimo-ai/green-index/blob/6bf8db6/reports/2026-11.md."
+      ]
+    }
+  ],
   "headline": {
     "n": 583,
     "rows": [

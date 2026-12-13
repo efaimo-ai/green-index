@@ -218,6 +218,43 @@ if (crun?.complete) {
   };
 }
 
+// Revisions of a month's edition after it was published. What a revision found (PRs read by hand, rows that changed
+// class) is stated here; the old headline values are the first edition's, as it printed them at `first_edition`; the
+// new values and the denominators are this report's own numbers.
+const REVISIONS = {
+  '2026-11': [{
+    date: '2026-12-13', first_edition: '6bf8db6', read_by_hand: 40,
+    changed_class: { agent: 37, control: 13, marked: 7 }, agent_moves: { more_run: 19, undecided: 13, none_ran: 5 },
+    old: { all_ran: 275, all_ran_share: { pct: 47.2, pm: 4.1 }, none_ran: 24, no_trace: { n: 191, pct: 32.8 }, paired_difference: { points: 3.3, pm: 5.1 } }, // the first edition's
+    text: (r, name) => [
+      `This edition replaces the first one, published earlier the same day. That day ${r.read_by_hand} ${name} PRs were read by hand from their whole logs without their class in view, and then every PR still none ran was read the same way. The readings found test files that ran and were not credited, so the rule changed: it now reads \`node --test\` command lines, file names a runner prints relative to a root it states, Cypress, pytest sessions stopped during collection, jest relayed by workspace runners, and Playwright runs that name no spec. A PR with more eligible jobs than the 40 logs read can no longer be none ran or no test job. The rules are in \`README.md\`, "The ${month} audit".`,
+      `Every ${name} row was judged again under the new rule, from its whole logs where GitHub still served them and from its kept lines otherwise. ${r.changed_class.agent.n} of the ${r.changed_class.agent.of} agent PRs changed class, as did ${r.changed_class.control.n} of the ${r.changed_class.control.of} control PRs and ${r.changed_class.marked.n} of the ${r.changed_class.marked.of} marked ones. Of the ${r.changed_class.agent.n}, ${r.agent_moves.more_run} now credit more files as run, ${r.agent_moves.undecided} became undecided because the logs read cannot show a file was absent, and ${r.agent_moves.none_ran} became none ran. In the headline count all ran went from ${r.headline.all_ran.old} to ${r.headline.all_ran.new} (${pm(r.headline.all_ran_share.old)} to ${pm(r.headline.all_ran_share.new)}), none ran from ${r.headline.none_ran.old} to ${r.headline.none_ran.new}, and the PRs with no trace of their changed tests in CI from ${r.headline.no_trace.old.n} (${r.headline.no_trace.old.pct.toFixed(1)}%) to ${r.headline.no_trace.new.n} (${r.headline.no_trace.new.pct.toFixed(1)}%). The paired difference with the control sample went from ${pts(r.paired_difference.old)} to ${pts(r.paired_difference.new)} points.`,
+      `The first edition stays readable at ${r.first_edition_url}.`,
+    ],
+  }],
+};
+const pm = (x) => `${x.pct.toFixed(1)}% ±${x.pm.toFixed(1)}`;
+const pts = (x) => `${x.points > 0 ? '+' : ''}${x.points.toFixed(1)} ±${x.pm.toFixed(1)}`;
+const revisions = (REVISIONS[month] || []).map((v) => {
+  const name = new Date(Date.UTC(+y, +m - 1)).toLocaleString('en-US', { month: 'long', timeZone: 'UTC' });
+  const nt = heads.filter(is('none ran', 'no test job found')); const paired = control?.json.paired.rows.find((c) => c.agent === 'all').difference;
+  const r = {
+    date: v.date, first_edition: v.first_edition, first_edition_url: `https://github.com/efaimo-ai/green-index/blob/${v.first_edition}/reports/${month}.md`, read_by_hand: v.read_by_hand,
+    changed_class: { agent: { n: v.changed_class.agent, of: rows.length }, control: { n: v.changed_class.control, of: control?.rows.length }, marked: { n: v.changed_class.marked, of: control?.marked.length } },
+    agent_moves: v.agent_moves,
+    headline: {
+      all_ran: { old: v.old.all_ran, new: heads.filter(is('all ran')).length },
+      all_ran_share: { old: v.old.all_ran_share, new: shareN(heads, is('all ran')) },
+      none_ran: { old: v.old.none_ran, new: heads.filter(is('none ran')).length },
+      no_trace: { old: v.old.no_trace, new: { n: nt.length, pct: shareN(heads, is('none ran', 'no test job found')).pct } },
+    },
+    paired_difference: { old: v.old.paired_difference, new: paired },
+  };
+  const moves = Object.values(v.agent_moves).reduce((a, b) => a + b, 0);
+  if (moves !== v.changed_class.agent || !paired) { console.error(`${month}: revision ${v.date}: the agent moves add to ${moves}, not ${v.changed_class.agent}, or there is no paired difference`); process.exit(1); }
+  return { ...r, text: v.text(r, name) };
+});
+
 const L = [
   `# Green Index, ${month}`,
   '',
@@ -227,6 +264,7 @@ const L = [
   `- Sample: up to ${perDay} PRs per agent per day, seeded, one PR per repository per agent per day.`,
   `- Job logs GitHub did not serve when the day was archived: ${num(lost)} of ${num(tried)}${lost ? ` (${Object.entries(byStatus).filter(([s]) => s !== '200').map(([s, c]) => `HTTP ${s} ${c}`).join(', ')})` : ''}, which left ${blocked} PRs undecided. Days with no log served at all: ${gone.length ? gone.join(', ') : 'none'}.`,
   '',
+  ...revisions.flatMap((r) => [`## Revision, ${r.date}`, '', ...r.text.flatMap((p) => [p, '']), '']).slice(0, -1),
   '## One PR per repository per agent',
   '',
   `The headline count. A repository can be drawn on several days of the month; here it counts once for each agent, by the PR that comes first in seeded order. ${heads.length} of the ${rows.length} PRs measured. Each share carries a 95% interval with repositories as clusters (normal approximation, rough for small counts).`,
@@ -250,7 +288,7 @@ const L = [
   '- **PRs measured**: sampled PRs whose diff adds or changes a file that vitest, jest or pytest would collect by default, in a repository configured for that runner.',
   '- **all ran / some ran / none ran**: every, some or none of the changed test files appear on a runner result line or an execution line of a test job at the head commit, or on the command line of a `node --test` run that counted tests. A file whose tests were all skipped did not run. "some ran" and "none ran" need the rest confirmed absent from a job that prints file names.',
   '- **no test job**: no Actions job at the head commit invoked vitest, jest, pytest, Playwright, unittest, `node --test` or Cypress.',
-  '- **undecided**: one file ran and the rest are unknown, or the runner printed no file names (`pytest -q`, xdist, dot reporters), or a log could not be read.',
+  '- **undecided**: one file ran and the rest are unknown, or the runner printed no file names (`pytest -q`, xdist, dot reporters), or a log could not be read or lay past the 40 a PR reads.',
   '- **merged with a failing test job**: a test job at the head commit concluded `failure`.',
   '',
   'Agents are identified by the author or the app that opened the PR; Claude Code, which has no bot identity, by its footer line. The rules are in `green.mjs` and `README.md`.',
@@ -288,6 +326,7 @@ const J = {
   sample: { seed, per_agent_per_day: perDay },
   logs: { tried, not_served: lost, by_status: Object.fromEntries(Object.entries(byStatus).filter(([s]) => s !== '200')), prs_left_undecided: blocked, days_with_no_log: gone },
   agents: AGENTS.map(([id, name]) => ({ id, name })),
+  revisions,
   headline: block(heads),
   every: {
     ...block(rows),
