@@ -526,17 +526,21 @@ async function measure(out, o, r, number) {
 }
 
 // ---------- recompute: the class from the kept lines alone ----------
-function recomputePr(row, kept) {
-  const tests = row.test_files.map((t) => ({ path: t.path, runner: t.runner }));
+// The live run's loop over a PR's job logs, from kept lines in the order it read them: recompute and the audit cases.
+function judge(tests, jobs, eligible, external) {
   const match = {}; const testJobs = []; let logsTried = 0, logsFailed = 0;
-  for (const j of kept.jobs) {
+  for (const j of jobs) {
     if (logsTried >= MAX_LOGS || tests.every((t) => counts(match[t.path]))) break;
     logsTried++;
     if (j.status !== 200) { logsFailed++; continue; }
     const tj = readJob({ id: j.id }, rebuild(j.lines), tests, match);
     if (tj) testJobs.push(tj);
   }
-  const { status, cls } = classify({ tests, match, testJobs, logsFailed, eligible: { length: row.ci.jobs_eligible }, external: row.ci.external_checks });
+  return { match, testJobs, logsTried, logsFailed, ...classify({ tests, match, testJobs, logsFailed, eligible: { length: eligible }, external }) };
+}
+function recomputePr(row, kept) {
+  const tests = row.test_files.map((t) => ({ path: t.path, runner: t.runner }));
+  const { match, testJobs, logsTried, logsFailed, status, cls } = judge(tests, kept.jobs, row.ci.jobs_eligible, row.ci.external_checks);
   const diffs = [];
   const same = (what, a, b) => { if (JSON.stringify(a) !== JSON.stringify(b)) diffs.push(what); };
   same('class', cls, row.class);
@@ -947,6 +951,12 @@ function selfTest() {
   const signed = slimCommits([{ author: { login: 'someone' }, committer: null, commit: { author: { name: 'Some One', email: 'someone@example.com' }, committer: { name: 'GitHub', email: 'noreply@github.com' }, message: 'Fix the parser\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n  Co-Authored-By: Claude <noreply@anthropic.com>' } }]);
   const most = C(seen.copilot[1], seen['claude-code'][0], seen['claude-code'][1]);
   ok(commitsMark(signed)?.agent === 'claude-code' && most.agent === 'claude-code' && most.commits === 2 && most.of === 3 && most.match === '<noreply@anthropic.com>', 'control: the mark is read from a commit as GitHub serves it; a PR is the agent most of its marked commits name, and only the agent\'s text is kept');
+  // The blind audit of 2026-11 (10 PRs from each of four stored classes, read by hand from the whole logs): each PR must
+  // get the audit's class from the lines its decision reads. Two stay quiet log on purpose: their file is named only on
+  // a command line, and a quiet result line does not confirm it ran (README "The 2026-11 audit").
+  const audit = zlib.gunzipSync(fs.readFileSync(path.join(HERE, 'test', 'class-audit-2026-11.jsonl.gz'))).toString('utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  ok(audit.length === 40, `audit 2026-11: ${audit.length} cases, not 40`);
+  for (const a of audit) { const got = judge(a.tests, a.jobs, a.eligible, a.external).cls; ok(got === a.expect, `audit ${a.id} ${a.repo}#${a.pr}: ${got}, the audit says ${a.expect}`); }
   console.log(process.exitCode ? 'self-test: failed' : `self-test: ${n} cases passed`);
 }
 
@@ -1075,7 +1085,11 @@ function missingDays(done, last) {
 }
 const BACKFILL = 14; // days a run without --day looks back for a missing day, well inside GitHub's default 90-day log retention
 
-if (args.includes('--self-test')) { selfTest(); if (!(await poolTest())) process.exitCode = 1; if (!(await controlTest())) process.exitCode = 1; if (!recompute()) process.exitCode = 1; }
+// Imported, it only lends its rules: the 2026-11 audit's fixture and re-judgement are built from them.
+export { readJob, keepSteps, classify, judge, cleanLog, listsOut, counts, MAX_LOGS };
+const imported = path.resolve(process.argv[1] || '') !== fileURLToPath(import.meta.url);
+if (imported) { /* nothing runs */ }
+else if (args.includes('--self-test')) { selfTest(); if (!(await poolTest())) process.exitCode = 1; if (!(await controlTest())) process.exitCode = 1; if (!recompute()) process.exitCode = 1; }
 else if (args.includes('--recompute')) { if (!recompute(arg('--recompute', ''))) process.exitCode = 1; }
 else if (args.includes('--control')) { try { await controlRun(arg('--control')); } catch (e) { console.error(/^control /.test(e.message) ? e.message : e.stack); process.exitCode = 1; } }
 else if (arg('--day')) await archiveDay(arg('--day'));
