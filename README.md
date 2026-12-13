@@ -4,7 +4,7 @@ Daily archive and monthly index of agent pull requests: did the changed tests ru
 
 The 2026-12-07 pilot measured 147 merged agent PRs once, from GitHub Actions job logs. GitHub deletes those logs after 90 days by default, and a repository can set a shorter period, so a PR merged in November 2026 stops being measurable around early February 2027. This repository measures each UTC day's PRs the day after they merge and keeps, for every PR it measures, the log lines its decision read. The class of a PR can then be recomputed after the logs are gone.
 
-Private. Nothing here is published. The monthly reports carry aggregate numbers only.
+Public since 2026-12-13. Each month's edition is published at https://efaimo.com/green-index from its report in `reports/`. The files under `data/` keep, for every measured pull request, its repository, its number and the log lines the decision read, so any count can be recomputed after GitHub deletes the logs.
 
 ## Layout
 
