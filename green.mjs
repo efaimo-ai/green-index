@@ -65,9 +65,13 @@ const arg = (k, d) => { const i = args.indexOf(k); return i >= 0 && args[i + 1] 
 const VITEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/;                       // vitest include default
 const JEST_FILE = /(\.(test|spec)\.[jt]sx?$)|((^|\/)__tests__\/.+\.[jt]sx?$)/; // jest testMatch default
 const PYTEST_FILE = /(^|\/)(test_[^/]*|[^/]*_test)\.py$/;                  // pytest python_files default
+// A workspace runner puts the package and task in front of each line it relays (2026-11 re-reading): pnpm -r
+// `packages/oauth test: PASS src/a.test.ts`, turbo `@acme/web:test: PASS a.test.ts`, lerna `@acme/core: Test Suites: 3`,
+// and a reporter can wrap a file in a log group (`##[group]PASS src/a.test.ts`). jest's lines are matched behind it.
+const TASK = String.raw`(?:##\[group\]|[\w@./-]+(?::[\w.-]+)?:\s+|[\w@./-]+ [\w.:-]+:\s+)?`;
 const INVOKED = {
   vitest: [/(^|\s)RUN\s+v\d+\.\d+\.\d+/m, /Test Files\s+\d+\s+(passed|failed)/],
-  jest: [/^\s*Test Suites:\s+\d+/m, /^\s*(PASS|FAIL)\s+\S+\.(test|spec)\.[jt]sx?/m],
+  jest: [new RegExp(String.raw`^\s*${TASK}Test Suites:\s+\d+`, 'm'), new RegExp(String.raw`^\s*${TASK}(PASS|FAIL)\s+\S+\.(test|spec)\.[jt]sx?`, 'm')],
   // `pytest -q` drops the session header but keeps the summary line ("532 passed in 23.55s")
   pytest: [/=+ test session starts =+/, /^[=\s]*\d+ (passed|failed|errors?)\b[^\n]* in [\d.]+s\b/m, /^[=\s]*no tests ran in [\d.]+s/m],
   // a changed file that ran under Playwright or unittest in another job did run
@@ -415,8 +419,10 @@ const counts = (m) => m && m.tier !== 'base' && m.kind !== 'other' && !m.skipped
 // For pytest we keep the directories it printed: `-q` steps and `-v` steps can share one job.
 const PY_LISTED = /[\w./-]*(test_\w*|\w+_test)\.py\b.*(\[\s*\d+%\]|\bPASSED\b)|\bPASSED\b.*(test_\w*|\w+_test)\.py\b/;
 const PY_PATH = /([\w./-]*(?:test_\w*|\w+_test)\.py)\b/;
-const JS_LISTED = /(✓|❯|↓|√)\s.*\.(test|spec)\.[cm]?[jt]sx?\b|^\s*PASS\s+\S*(\.(test|spec)\.|__tests__\/)|Spec Ran:\s+\S/;
+const JS_LISTED = new RegExp(String.raw`(✓|❯|↓|√)\s.*\.(test|spec)\.[cm]?[jt]sx?\b|^\s*${TASK}PASS\s+\S*(\.(test|spec)\.|__tests__\/)|Spec Ran:\s+\S`);
 const UNITTEST_OK = /\(([\w.]+)\) \.\.\. ok\b/;
+// Playwright names a spec only as `› e2e/a.spec.ts:3:5` (list and line reporters); dot and github print counts alone
+const PW_NAMED = /›\s+\S+\.[cm]?[jt]sx?:\d+:\d+/;
 const PY_INTERRUPTED = /Interrupted: \d+ errors? during collection/;
 const PY_RAN = /\b\d+ (passed|failed)\b.* in [\d.]+s\b/;
 // The answer depends only on the first JS line and the first line of each directory, so only those are kept.
@@ -456,6 +462,8 @@ function readJob(j, lines, tests, match, used) {
   const node = seen.includes('node') ? nodeRuns(lines, used) : { runs: [], unnamed: false };
   if (node.unnamed) lists.js = false;
   else if (node.runs.some((r) => r.ran) && !seen.some((k) => !PY_RUNNERS.includes(k) && k !== 'node')) lists.js = true;
+  // Playwright that names no spec can have run any JS file, so the job no longer says which ran (2026-11 none ran rows)
+  if (seen.includes('playwright')) { const named = lines.findIndex((l) => l.length < 2000 && PW_NAMED.test(l)); if (named >= 0) used?.add(named); else lists.js = false; }
   // pytest stopped by collection errors (`Interrupted: 2 errors during collection`) ran no test at all: when no pytest
   // summary in the job counts a passed or failed test, and no unittest ran, the job ran no Python file (2026-11 audit)
   const stop = seen.includes('pytest') && !seen.includes('unittest') ? lines.findIndex((l) => l.length < 2000 && PY_INTERRUPTED.test(l)) : -1;
@@ -487,12 +495,14 @@ function rebuild(kept) {
 // ran a runner of its language without printing file names, e.g. `pytest -q`, xdist, a dot reporter).
 // PR class: all ran | some ran (one ran, one confirmed not run or skipped) | ran, rest unknown (one ran, the rest quiet
 // or unreadable) | none ran | quiet log | logs unavailable | no test job found.
-function classify({ tests, match, testJobs, logsFailed, eligible, external }) {
+function classify({ tests, match, testJobs, logsFailed, logsTried, eligible, external }) {
+  const capped = eligible.length > logsTried; // logs past MAX_LOGS were not read: a file found in none may be in one of them
   const status = Object.fromEntries(tests.map((t) => {
     const m = match[t.path];
     if (counts(m)) return [t.path, 'ran'];
     if (logsFailed) return [t.path, 'unreadable'];
     if (rank(m) === 2) return [t.path, 'skipped'];
+    if (capped) return [t.path, 'unreadable'];
     const py = t.runner === 'pytest'; const dir = path.posix.dirname(t.path).replace(/^\.$/, ''); // root, as listsFiles writes it
     const own = testJobs.filter((j) => j.runners.some((x) => PY_RUNNERS.includes(x) === py));
     const listed = (j) => (py ? j.lists.pyAll || j.lists.pyDirs.some((d) => sameDir(dir, d)) : j.lists.js);
@@ -504,7 +514,7 @@ function classify({ tests, match, testJobs, logsFailed, eligible, external }) {
     if (n('ran') === tests.length) cls = 'all ran';
     else if (n('ran')) cls = n('not run') + n('skipped') ? 'some ran' : 'ran, rest unknown';
     else cls = n('unreadable') ? 'logs unavailable' : n('quiet') ? 'quiet log' : 'none ran';
-  } else if (logsFailed) cls = 'logs unavailable'; // a log we could not read may have been the test job
+  } else if (logsFailed || capped) cls = 'logs unavailable'; // a log we could not read, or did not, may have been the test job
   else if (!eligible.length && external.length) cls = 'logs unavailable';
   else cls = 'no test job found';
   return { status, cls };
@@ -586,7 +596,7 @@ async function measure(out, o, r, number) {
     if (tj) testJobs.push(tj);
     read.push({ id: j.id, status: 200, lines: [...used].sort((a, b) => a - b).map((i) => [i, lines[i]]) });
   }
-  const { status, cls } = classify({ tests, match, testJobs, logsFailed, eligible, external });
+  const { status, cls } = classify({ tests, match, testJobs, logsFailed, logsTried, eligible, external });
   let why = null;
   if (cls === 'no test job found') {
     if (eligible.length) why = 'jobs ran, no runner output';
@@ -627,7 +637,7 @@ function judge(tests, jobs, eligible, external) {
     const tj = readJob({ id: j.id }, rebuild(j.lines), tests, match);
     if (tj) testJobs.push(tj);
   }
-  return { match, testJobs, logsTried, logsFailed, ...classify({ tests, match, testJobs, logsFailed, eligible: { length: eligible }, external }) };
+  return { match, testJobs, logsTried, logsFailed, ...classify({ tests, match, testJobs, logsFailed, logsTried, eligible: { length: eligible }, external }) };
 }
 function recomputePr(row, kept) {
   const tests = row.test_files.map((t) => ({ path: t.path, runner: t.runner }));
@@ -1042,6 +1052,18 @@ function selfTest() {
   const signed = slimCommits([{ author: { login: 'someone' }, committer: null, commit: { author: { name: 'Some One', email: 'someone@example.com' }, committer: { name: 'GitHub', email: 'noreply@github.com' }, message: 'Fix the parser\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\n  Co-Authored-By: Claude <noreply@anthropic.com>' } }]);
   const most = C(seen.copilot[1], seen['claude-code'][0], seen['claude-code'][1]);
   ok(commitsMark(signed)?.agent === 'claude-code' && most.agent === 'claude-code' && most.commits === 2 && most.of === 3 && most.match === '<noreply@anthropic.com>', 'control: the mark is read from a commit as GitHub serves it; a PR is the agent most of its marked commits name, and only the agent\'s text is kept');
+  // A workspace runner relays jest behind the package and task (re-reading the none ran rows of 2026-11, keycardai/typescript-sdk)
+  const ws = fake(['##[group]Run pnpm -r run test', "packages/oauth test$ NODE_OPTIONS='--experimental-vm-modules' jest", 'packages/oauth test: PASS src/server/credentialDiscovery.test.ts', 'packages/oauth test: Test Suites: 26 passed, 26 total'], [T('packages/oauth/src/server/credentialDiscovery.test.ts', 'jest'), T('packages/oauth/src/server/gone.test.ts', 'jest')]);
+  const tb = fake(['@baci/web:test: PASS stores/auth-store.test.ts (8.256 s)', '@baci/web:test: Test Suites: 1 passed, 1 total'], [T('apps/web/stores/auth-store.test.ts', 'jest')]);
+  ok(ws.row.class === 'some ran' && !recomputePr(ws.row, { jobs: ws.read }).length && tb.row.class === 'all ran', `jest relayed by pnpm -r or turbo: ${ws.row.class}, ${tb.row.class}`);
+  // Reading every none ran row of 2026-11 by hand: a log past the cap of MAX_LOGS is a log not read (n8io/baseline#788 ran
+  // its file in job 41 of 53), and Playwright's dot reporter names no spec (Winfred01/restaurant-promotion-platform#74)
+  const capped = (x) => cl({ eligible: { length: 53 }, logsTried: 40, ...x });
+  ok(capped({ tests: [T('test/a.test.ts', 'vitest')], testJobs: [J(['vitest'], { js: true })] }) === 'logs unavailable' && capped({ tests: [T('test/a.test.ts', 'vitest')] }) === 'logs unavailable'
+    && cl({ tests: [T('test/a.test.ts', 'vitest')], testJobs: [J(['vitest'], { js: true })], eligible: { length: 40 }, logsTried: 40 }) === 'none ran', 'a log past the cap was not read: no none ran, no "no test job"');
+  const pwRun = ['Running 7 tests using 1 worker', '  7 passed (15.6s)', ' RUN  v5.1.0 /home/runner/work/r/r', ' ✓ src/a.test.ts (2 tests) 4ms', ' Test Files  1 passed (1)'];
+  const dot = fake(pwRun, [T('e2e/b.spec.ts', 'vitest')]); const list = fake([...pwRun.slice(0, 1), '  ✓  1 [chromium] › e2e/c.spec.ts:3:5 › works (1.2s)', ...pwRun.slice(1)], [T('e2e/b.spec.ts', 'vitest')]);
+  ok(dot.row.class === 'quiet log' && list.row.class === 'none ran' && !recomputePr(list.row, { jobs: list.read }).length, `Playwright without spec names leaves the job's JS list open: ${dot.row.class}, ${list.row.class}`);
   // The blind audit of 2026-11 (10 PRs from each of four stored classes, read by hand from the whole logs): each PR must
   // get the audit's class from the lines its decision reads. Two stay quiet log on purpose: their file is named only on
   // a command line, and a quiet result line does not confirm it ran (README "The 2026-11 audit").
