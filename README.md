@@ -20,6 +20,7 @@ control/YYYY/MM/prs.jsonl       one row per control PR, the same row a measured 
 control/YYYY/MM/candidates.jsonl every control candidate examined and why it was kept or dropped
 control/YYYY/MM/lines.jsonl.gz  the log lines each of those rows' decisions read, as for a day
 reports/YYYY-MM.md              the month's numbers per agent and overall
+test/class-audit-2026-11.jsonl.gz the 40 audited PRs of 2026-11, cut to the lines their decisions read: --self-test cases
 reports/YYYY-MM.json            the same numbers as data
 .github/workflows/daily.yml     03:17 UTC every day: self-test, archive yesterday and one missing day, commit
 .github/workflows/monthly.yml   06:41 UTC on the 2nd: recompute last month, write its report, commit
@@ -43,6 +44,18 @@ The six agents, their search queries and the rule that decides whose PR it is ar
 For each query the day is cut into slots of 1 to 24 hours (a length that divides 24) so that one slot holds about 800 results, because the search API returns at most 1,000 per query. The order of the slots, and of the pages inside each slot, comes from a fixed seed (20261207, mixed with the agent and the day), and pages are read in that order until about 120 repositories are in the pool or 12 pages have been read for the query. The pilot read one random page per slot, which over 30 days was enough; on a quiet day the whole day is one slot, and a short last page left 2026-11-01's Codex pool with 2 of the 18 repositories that the Codex app's 53 PRs of that day came from (19 with the body search). One PR per repository is kept as a candidate. The candidates are shuffled with the same seed and examined in that order until 5 are kept or 60 have been examined; a candidate that turns out to be another agent's PR does not count toward the 60.
 
 A PR is kept when its diff adds or changes a file that vitest, jest or pytest collects by default, in a repository whose configuration at the PR base names that runner. Its head commit's Actions jobs are then read, at most 40 logs, and each changed test file is looked for on runner result lines and execution lines. The classes and their definitions are the pilot's: all ran, some ran, none ran, ran with the rest unknown, quiet log, no test job found, logs unavailable.
+
+## The 2026-11 audit
+
+Forty November PRs, ten from each of four stored classes, were read by hand from their whole logs without seeing the stored class. All ran and no test job held in all twenty. None ran held in 3 of 10 and quiet log in 6 of 10, and every miss was a file that ran and was not credited, or a session that ran nothing. The rule learned five things from it on 2026-12-13:
+
+- `node --test`. Its reporters print test names, not files, so a run counts the files its command line names, as paths or globs, when the summary after the call counts tests. A call that names no file or a directory leaves the job unable to say which JS files ran, so another runner's list no longer makes the rest "not run". A job where node was the only JS runner and named its files says which ran.
+- A file printed by its bare name counts when the runner states the root it is relative to and the file sits there: the vitest `RUN` line's directory, the pattern Cypress `Searched:`, the `-s` (or `-t`) directory of `unittest discover`.
+- Cypress is a runner; its `Spec Ran:` lines are results and name every spec it ran.
+- A pytest session stopped by `Interrupted: N errors during collection` ran no test. A job whose pytest summaries count no passed or failed test, and that ran no unittest, ran no Python file.
+- Unchanged: a file named only on a command line, under a runner that prints no file names (`pytest -q` with xdist, say), stays quiet. Two audited PRs are such and stay quiet log.
+
+`--self-test` replays the forty from `test/class-audit-2026-11.jsonl.gz`, which keeps only the lines the decisions read under the rule before and after the change; before the change 9 of them failed. The lines a decision reads now include each `node --test` call line and its summary, the root line a bare name was placed by, and the interrupted-session line.
 
 ## Sample size
 

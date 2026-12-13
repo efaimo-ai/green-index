@@ -73,10 +73,14 @@ const INVOKED = {
   // a changed file that ran under Playwright or unittest in another job did run
   playwright: [/Running \d+ tests? using \d+ workers?/],
   unittest: [/^Ran \d+ tests? in [\d.]+s/m],
+  // from 2026-12-13 (the 2026-11 audit): Node's own runner, whose summary ends `# duration_ms 12.3` (TAP) or
+  // `ℹ duration_ms 12.3` (spec), and Cypress, which names each spec it ran (`Spec Ran:  a.cy.ts`)
+  node: [/^\s*[#ℹ] duration_ms [\d.]+\s*$/m],
+  cypress: [/^\s*\(Run Starting\)\s*$/m],
 };
 const PY_RUNNERS = ['pytest', 'unittest'];
 const UNITTEST_LINE = / \.\.\. (ok|FAIL|ERROR|skipped|expected failure|unexpected success)\b|^(FAIL|ERROR): /;
-const RESULT_LINE = /(✓|✘|✗|×|❯|↓|√|›|\bPASS\b|\bFAIL\b|::|PASSED|FAILED|ERROR|SKIPPED|\[\s*\d+%\]|\(\d+ tests?\)| \.\.\. (ok|skipped|expected failure))/;
+const RESULT_LINE = /(✓|✘|✗|×|❯|↓|√|›|\bPASS\b|\bFAIL\b|::|PASSED|FAILED|ERROR|SKIPPED|\[\s*\d+%\]|\(\d+ tests?\)| \.\.\. (ok|skipped|expected failure)|Spec Ran:\s)/;
 
 // ---------- seeded random ----------
 function mulberry32(a) {
@@ -309,17 +313,91 @@ const DURATION_LINE = /^\s*[\d.]+s (call|setup|teardown)\s/;
 const DASHES = new RegExp(`[${String.fromCodePoint(0x2013, 0x2014)}]`, 'g');
 // A bare pytest node id on its own line heads a warnings-summary entry; a skipped test can raise a warning too.
 const NODEID_ONLY = /^\s*\S+\.py::\S+\s*$/;
+// A shell or Node glob as a regex over a whole path: `**/` any directories, `*` and `?` inside one, `{a,b}` either.
+const globRe = (g) => new RegExp(`^${g.replace(/^\.\//, '').replace(/[.+^$()|[\]\\]/g, '\\$&').replace(/\*\*\/|\*\*|\*|\?|\{([^}]*)\}/g, (x, alt) => (x === '**/' ? '(?:.*/)?' : x === '**' ? '.*' : x === '*' ? '[^/]*' : x === '?' ? '[^/]' : `(?:${alt.split(',').join('|')})`))}$`);
+// Some runners print a test file relative to a root they state, so a file directly in that root shows only its bare
+// name (2026-11 audit): vitest states its root (` RUN  v5.0.5 /w/repo/repo/actions/js`), Cypress the pattern it searched
+// (`Searched:  cypress/e2e/**/*.ts`), `unittest discover` its start directory (`-s tests`, or `-t` when given) on the
+// command line. The nearest such line before the result line decides; its index, or -1 when it does not place the file.
+const VITEST_ROOT = /^\s*RUN\s+v\d+\.\d+\.\d+\s+(\S+)/;
+const CYPRESS_SEARCHED = /Searched:\s+(\S+)/;
+const DISCOVER = /\bunittest\s+discover\b(.*)/;
+function discoverTop(argText) {
+  const tok = argText.trim().split(/\s+/).map((t) => t.replace(/^['"]|['"]$/g, '')); const pos = []; let s = null, t = null;
+  for (let k = 0; k < tok.length; k++) {
+    if (/^(-s|--start-directory)$/.test(tok[k])) s = tok[++k]; else if (/^(-t|--top-level-directory)$/.test(tok[k])) t = tok[++k];
+    else if (/^(-p|--pattern|-k)$/.test(tok[k])) k++; else if (/^(\d?[<>]|[;&|])/.test(tok[k])) break; else if (!tok[k].startsWith('-')) pos.push(tok[k]);
+  }
+  return (t ?? pos[2] ?? s ?? pos[0] ?? '').replace(/^\.\/?|\/$/g, '');
+}
+function rooted(lines, i, p, dotted) {
+  const line = lines[i]; const dir = path.posix.dirname(p);
+  const [re, places] = dotted ? [DISCOVER, (m) => { const top = discoverTop(m[1]); return !!top && `/${p}`.endsWith(`/${top}/${path.posix.basename(p)}`); }]
+    : /Spec Ran:\s/.test(line) ? [CYPRESS_SEARCHED, (m) => variants(p).some((v) => !v.dotted && v.tier !== 'base' && globRe(m[1]).test(v.s))]
+      : /^\s*(✓|×|❯|↓)\s/.test(line) ? [VITEST_ROOT, (m) => m[1].endsWith(`/${dir}`)] : [];
+  if (!re) return -1;
+  for (let k = i - 1; k >= 0; k--) { const m = lines[k].length <= 2000 && lines[k].match(re); if (m) return places(m) ? k : -1; }
+  return -1;
+}
+// `node --test <files or globs>`: Node's reporters print test names, not files, so the command line says which files a
+// run took (2026-11 audit: five changed .mjs and .cjs files ran this way and were judged not run). A summary
+// (`# tests 21` before `# duration_ms`) belongs to the nearest call line above it. A call that names no file (Node's
+// default patterns) or a directory does not say which files ran.
+const NODE_TESTS = /^\s*[#ℹ] tests (\d+)\s*$/;
+const NODE_VALUE_FLAG = /^(--(import|require|loader|experimental-loader|test-reporter|test-reporter-destination|test-name-pattern|test-skip-pattern|test-concurrency|test-timeout|test-shard|test-coverage-include|test-coverage-exclude|env-file|conditions|input-type)|-[rC])$/;
+function nodeCall(line) {
+  if (line.length > 2000 || !/\bnode(\.exe)?\s.*--test(\s|$)/.test(line)) return null;
+  for (const seg of line.split(/&&|\|\||[;|]/)) {
+    const tok = seg.trim().split(/\s+/).map((t) => t.replace(/^['"]|['"]$/g, ''));
+    const at = tok.findIndex((t) => /^(\S*\/)?node(\.exe)?$/.test(t));
+    if (at < 0 || !tok.slice(at + 1).includes('--test')) continue;
+    const files = [];
+    for (let k = at + 1; k < tok.length; k++) {
+      if (/^(\d?[<>])/.test(tok[k])) break; // a redirection ends the arguments
+      if (NODE_VALUE_FLAG.test(tok[k])) k++; else if (tok[k] && !tok[k].startsWith('-')) files.push(tok[k]);
+    }
+    return { files, named: files.length > 0 && files.every((f) => /[*?{]|\.[cm]?[jt]sx?$/.test(f)) };
+  }
+  return null;
+}
+// The job's node runs, each call line and summary line marked as read: [{ files, named, ran, line }], and whether a run
+// with tests came from a call that names no file (or from no call line at all).
+function nodeRuns(lines, used) {
+  const runs = []; let call = null, unnamed = false;
+  for (const [i, l] of lines.entries()) {
+    const c = nodeCall(l);
+    if (c) { call = { ...c, ran: false, line: l.trim().slice(0, 160).replace(DASHES, '-') }; runs.push(call); used?.add(i); continue; }
+    if (!INVOKED.node[0].test(l)) continue;
+    used?.add(i);
+    let t = i - 1; while (t >= Math.max(0, i - 8) && !NODE_TESTS.test(lines[t])) t--;
+    if (t < Math.max(0, i - 8)) continue;
+    used?.add(t);
+    if (!+lines[t].match(NODE_TESTS)[1]) continue;
+    if (call) call.ran = true;
+    if (!call?.named) unnamed = true;
+  }
+  return { runs, unnamed };
+}
+function nodeHit(runs, p) {
+  for (const v of variants(p).filter((x) => !x.dotted)) for (const r of runs) {
+    if (!r.ran) continue;
+    if (r.files.some((f) => { const a = f.replace(/^\.\//, ''); return /[*?{]/.test(a) ? globRe(a).test(v.s) : a === v.s || a.endsWith(`/${v.s}`); })) return { tier: v.tier, kind: 'command', line: r.line };
+  }
+  return null;
+}
 // Every variant is tried, so a dotted unittest result is not hidden by a build line that named the file first.
 // A counted result returns at once; otherwise the strongest find wins: skipped, then execution, then other, then name only.
 function findPath(lines, p, used) {
   let best = null, bestScore = 0;
   const keep = (m, score) => { if (score > bestScore) { best = m; bestScore = score; } };
-  for (const { s, tier, dotted } of variants(p)) {
-    const base = tier === 'base';
+  for (const { s, tier: named, dotted } of variants(p)) {
     for (const [i, line] of lines.entries()) {
       if (line.length > 2000 || !line.includes(s) || !hit(line, s)) continue;
       if (used) { used.add(i); for (let k = i + 1; k < lines.length && PROGRESS_ROW.test(lines[k]); k++) used.add(k); } // skipOnly reads on
       if (dotted && !UNITTEST_LINE.test(line)) continue;
+      const r = named === 'base' ? rooted(lines, i, p, dotted) : -1;
+      if (r >= 0) used?.add(r);
+      const tier = r >= 0 ? 'root' : named; const base = tier === 'base';
       // house style: the evidence line is our text, so no en or em dash; the kept log lines are other people's and stay as they were
       const l = line.trim().slice(0, 160).replace(DASHES, '-');
       if (RESULT_LINE.test(line) && !DURATION_LINE.test(line) && !NODEID_ONLY.test(line)) {
@@ -337,8 +415,10 @@ const counts = (m) => m && m.tier !== 'base' && m.kind !== 'other' && !m.skipped
 // For pytest we keep the directories it printed: `-q` steps and `-v` steps can share one job.
 const PY_LISTED = /[\w./-]*(test_\w*|\w+_test)\.py\b.*(\[\s*\d+%\]|\bPASSED\b)|\bPASSED\b.*(test_\w*|\w+_test)\.py\b/;
 const PY_PATH = /([\w./-]*(?:test_\w*|\w+_test)\.py)\b/;
-const JS_LISTED = /(✓|❯|↓|√)\s.*\.(test|spec)\.[cm]?[jt]sx?\b|^\s*PASS\s+\S*(\.(test|spec)\.|__tests__\/)/;
+const JS_LISTED = /(✓|❯|↓|√)\s.*\.(test|spec)\.[cm]?[jt]sx?\b|^\s*PASS\s+\S*(\.(test|spec)\.|__tests__\/)|Spec Ran:\s+\S/;
 const UNITTEST_OK = /\(([\w.]+)\) \.\.\. ok\b/;
+const PY_INTERRUPTED = /Interrupted: \d+ errors? during collection/;
+const PY_RAN = /\b\d+ (passed|failed)\b.* in [\d.]+s\b/;
 // The answer depends only on the first JS line and the first line of each directory, so only those are kept.
 function listsFiles(lines, used) {
   const pyDirs = new Set(); let js = false;
@@ -370,10 +450,21 @@ function readJob(j, lines, tests, match, used) {
   const seen = Object.keys(INVOKED).filter((k) => INVOKED[k].some((re) => re.test(text)));
   if (used) for (const k of seen) markMatch(text, INVOKED[k].find((re) => re.test(text)), used);
   if (!seen.length) return null;
-  const tj = { id: j.id, run: j.run, name: j.name, conclusion: j.conclusion, runners: seen, lists: listsFiles(lines, used) };
+  const lists = listsFiles(lines, used);
+  // A node run that names no file can have run any JS file, so the job no longer says which ran; one where node was the
+  // only JS runner and named every file says it on its command lines.
+  const node = seen.includes('node') ? nodeRuns(lines, used) : { runs: [], unnamed: false };
+  if (node.unnamed) lists.js = false;
+  else if (node.runs.some((r) => r.ran) && !seen.some((k) => !PY_RUNNERS.includes(k) && k !== 'node')) lists.js = true;
+  // pytest stopped by collection errors (`Interrupted: 2 errors during collection`) ran no test at all: when no pytest
+  // summary in the job counts a passed or failed test, and no unittest ran, the job ran no Python file (2026-11 audit)
+  const stop = seen.includes('pytest') && !seen.includes('unittest') ? lines.findIndex((l) => l.length < 2000 && PY_INTERRUPTED.test(l)) : -1;
+  if (stop >= 0) { used?.add(stop); const ran = lines.findIndex((l) => l.length < 2000 && PY_RAN.test(l)); if (ran >= 0) used?.add(ran); else lists.pyAll = true; }
+  const tj = { id: j.id, run: j.run, name: j.name, conclusion: j.conclusion, runners: seen, lists };
   for (const t of tests) {
     if (counts(match[t.path])) continue;
-    const m = findPath(lines, t.path, used);
+    const f = findPath(lines, t.path, used); const n = nodeHit(node.runs, t.path);
+    const m = rank(n) > rank(f) ? n : f;
     if (rank(m) > rank(match[t.path])) match[t.path] = { job: j.id, ...m };
   }
   return tj;
@@ -404,7 +495,7 @@ function classify({ tests, match, testJobs, logsFailed, eligible, external }) {
     if (rank(m) === 2) return [t.path, 'skipped'];
     const py = t.runner === 'pytest'; const dir = path.posix.dirname(t.path).replace(/^\.$/, ''); // root, as listsFiles writes it
     const own = testJobs.filter((j) => j.runners.some((x) => PY_RUNNERS.includes(x) === py));
-    const listed = (j) => (py ? j.lists.pyDirs.some((d) => sameDir(dir, d)) : j.lists.js);
+    const listed = (j) => (py ? j.lists.pyAll || j.lists.pyDirs.some((d) => sameDir(dir, d)) : j.lists.js);
     return [t.path, !own.length || own.every(listed) ? 'not run' : 'quiet'];
   }));
   const n = (s) => tests.filter((t) => status[t.path] === s).length;
@@ -418,7 +509,7 @@ function classify({ tests, match, testJobs, logsFailed, eligible, external }) {
   else cls = 'no test job found';
   return { status, cls };
 }
-const listsOut = (l) => ({ js: l.js, py: l.py, py_dirs: l.pyDirs.length });
+const listsOut = (l) => ({ js: l.js, py: l.py, py_dirs: l.pyDirs.length, ...(l.pyAll && { py_all: true }) });
 
 // ---------- one candidate ----------
 async function examine(agent, c) {
