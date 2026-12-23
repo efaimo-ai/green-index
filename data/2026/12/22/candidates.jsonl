@@ -1,0 +1,145 @@
+{"agent":"copilot","draw":0,"repo":"drupalforge/drupal-ai-rag","pr":1,"reason":"no test file in diff"}
+{"agent":"copilot","draw":1,"repo":"llnl/sundials","pr":967,"reason":"kept"}
+{"agent":"copilot","draw":2,"repo":"ps2homebrew/Fceumm-PS2","pr":26,"reason":"no test file in diff"}
+{"agent":"copilot","draw":3,"repo":"RohitBikkad/BBPS","pr":3,"reason":"no test file in diff"}
+{"agent":"copilot","draw":4,"repo":"AmberLee2427/microlens-submit","pr":84,"reason":"kept"}
+{"agent":"copilot","draw":5,"repo":"dotnet/efcore","pr":39307,"reason":"no test file in diff"}
+{"agent":"copilot","draw":6,"repo":"itsloganmann/Sanctuary","pr":2,"reason":"no test file in diff"}
+{"agent":"copilot","draw":7,"repo":"Knownassa/Fontsequal","pr":2,"reason":"no test file in diff"}
+{"agent":"copilot","draw":8,"repo":"luisbonilla90/luisbonilla90.github.io","pr":43,"reason":"no test file in diff"}
+{"agent":"copilot","draw":9,"repo":"surveysolutions/surveysolutions","pr":4313,"reason":"no test file in diff"}
+{"agent":"copilot","draw":10,"repo":"ShantiDraconis/The-Algebra-of-Ideterminate-I","pr":23,"reason":"no test file in diff"}
+{"agent":"copilot","draw":11,"repo":"kellerza/data-playbook","pr":160,"reason":"no test file in diff"}
+{"agent":"copilot","draw":12,"repo":"peternicholls/RavenGate","pr":1,"reason":"no test file in diff"}
+{"agent":"copilot","draw":13,"repo":"ipe4647/password-generator","pr":2,"reason":"no test file in diff"}
+{"agent":"copilot","draw":14,"repo":"DynamoDS/Dynamo","pr":17074,"reason":"no test file in diff"}
+{"agent":"copilot","draw":15,"repo":"GenXProject/GenX.jl","pr":894,"reason":"no test file in diff"}
+{"agent":"copilot","draw":16,"repo":"jcampbell1870/Cancer-Research-A.I.-Agent","pr":1,"reason":"no vitest/jest/pytest for the changed test files"}
+{"agent":"copilot","draw":17,"repo":"gensyn/ssh_command","pr":62,"reason":"kept"}
+{"agent":"copilot","draw":18,"repo":"Josverl/mpflash","pr":83,"reason":"kept"}
+{"agent":"copilot","draw":19,"repo":"drupalforge/piyuesh-ai-canvas-demo","pr":2,"reason":"no test file in diff"}
+{"agent":"copilot","draw":20,"repo":"Raid-Hub/Web-App","pr":317,"reason":"no test file in diff"}
+{"agent":"copilot","draw":21,"repo":"dsccommunity/SqlServerDsc","pr":2364,"reason":"no test file in diff"}
+{"agent":"copilot","draw":22,"repo":"lupaels/lupaels","pr":1,"reason":"no test file in diff"}
+{"agent":"copilot","draw":23,"repo":"itsloganmann/swe-speedrun","pr":7,"reason":"no vitest/jest/pytest for the changed test files"}
+{"agent":"copilot","draw":24,"repo":"PadawanBreslau/chesslava","pr":18,"reason":"no test file in diff"}
+{"agent":"copilot","draw":25,"repo":"dk-seo/twlo-cr-demo","pr":2,"reason":"no test file in diff"}
+{"agent":"copilot","draw":26,"repo":"longhorn/longhorn-manager","pr":5472,"reason":"no test file in diff"}
+{"agent":"copilot","draw":27,"repo":"hv2znbvdy9-glitch/AVA","pr":314,"reason":"kept"}
+{"agent":"devin","draw":0,"repo":"thaus03/Regulus","pr":90,"reason":"no test file in diff"}
+{"agent":"devin","draw":1,"repo":"MatheusDaros/LiteDnD","pr":60,"reason":"no test file in diff"}
+{"agent":"devin","draw":2,"repo":"GalaxyM105/MCreatorMCP","pr":77,"reason":"no test file in diff"}
+{"agent":"devin","draw":3,"repo":"prasetyodimas/prasetyodev","pr":139,"reason":"no test file in diff"}
+{"agent":"devin","draw":4,"repo":"lucasp90/myl-coleccion","pr":31,"reason":"no test file in diff"}
+{"agent":"devin","draw":5,"repo":"alphacoder-v0/pi-loops","pr":875,"reason":"no vitest/jest/pytest for the changed test files"}
+{"agent":"devin","draw":6,"repo":"SamuelLHuber/dszig","pr":47,"reason":"no test file in diff"}
+{"agent":"devin","draw":7,"repo":"Mujadarah/InterMED","pr":226,"reason":"kept"}
+{"agent":"devin","draw":8,"repo":"frontbacklabs/open-wearables","pr":93,"reason":"kept"}
+{"agent":"devin","draw":9,"repo":"Esomkg/kagami","pr":12,"reason":"kept"}
+{"agent":"devin","draw":10,"repo":"vadimran1/RMRP","pr":5,"reason":"no test file in diff"}
+{"agent":"devin","draw":11,"repo":"nise-nabe/gradle-tapi-mcp-server","pr":601,"reason":"no test file in diff"}
+{"agent":"devin","draw":12,"repo":"aideasfactory/drivecrm","pr":239,"reason":"no test file in diff"}
+{"agent":"devin","draw":13,"repo":"letterstory/lettertrace","pr":275,"reason":"no test file in diff"}
+{"agent":"devin","draw":14,"repo":"onequbitaway/internal-platform","pr":9,"reason":"no test file in diff"}
+{"agent":"devin","draw":15,"repo":"anilandcode/open-intelligence-brain","pr":53,"reason":"kept"}
+{"agent":"devin","draw":16,"repo":"Ramgopalbhat10/anton-mobile","pr":18,"reason":"no test file in diff"}
+{"agent":"devin","draw":17,"repo":"devsombrero/DFPonto","pr":10,"reason":"no test file in diff"}
+{"agent":"devin","draw":18,"repo":"ALT-F4-LLC/build-configs","pr":94,"reason":"no test file in diff"}
+{"agent":"devin","draw":19,"repo":"guilhermemerhy/azure-devops-metrics-dashboard","pr":1,"reason":"no test file in diff"}
+{"agent":"devin","draw":20,"repo":"lucasp90/mitos-y-leyendas-cards","pr":11,"reason":"no test file in diff"}
+{"agent":"devin","draw":21,"repo":"podhmo/zuru","pr":120,"reason":"no test file in diff"}
+{"agent":"devin","draw":22,"repo":"lam01244410430/IMSF","pr":30,"reason":"kept"}
+{"agent":"jules","draw":0,"repo":"jerrychiengct/MedRespond","pr":1,"reason":"no test file in diff"}
+{"agent":"jules","draw":1,"repo":"jerrychiengct/medicaltoolsuite","pr":4,"reason":"no test file in diff"}
+{"agent":"cursor","draw":0,"repo":"planetscale/skills","pr":89,"reason":"no test file in diff"}
+{"agent":"cursor","draw":1,"repo":"CodyTVWeber/Public-AI","pr":148,"reason":"no vitest/jest/pytest for the changed test files"}
+{"agent":"cursor","draw":2,"repo":"neon-law/navigator","pr":1958,"reason":"no test file in diff"}
+{"agent":"cursor","draw":3,"repo":"vicentefelipechile/liferp","pr":24,"reason":"no test file in diff"}
+{"agent":"cursor","draw":4,"repo":"budprat/LearnOS","pr":5,"reason":"no test file in diff"}
+{"agent":"cursor","draw":5,"repo":"ashuryasaf/phins","pr":870,"reason":"no vitest/jest/pytest for the changed test files"}
+{"agent":"cursor","draw":6,"repo":"parterburn/dabble.me","pr":517,"reason":"no test file in diff"}
+{"agent":"cursor","draw":7,"repo":"PabloMoran23/homes-bocm","pr":1339,"reason":"no vitest/jest/pytest for the changed test files"}
+{"agent":"cursor","draw":8,"repo":"lins04/pharmanews","pr":37,"reason":"no test file in diff"}
+{"agent":"cursor","draw":9,"repo":"asbadatala/portfolio-website","pr":44,"reason":"kept"}
+{"agent":"cursor","draw":10,"repo":"bei123/Huangguo-Short-Drama-App","pr":3,"reason":"no vitest/jest/pytest for the changed test files"}
+{"agent":"cursor","draw":11,"repo":"apontes77/sgd","pr":86,"reason":"no test file in diff"}
+{"agent":"cursor","draw":12,"repo":"pcold/cwfgw4k","pr":359,"reason":"no test file in diff"}
+{"agent":"cursor","draw":13,"repo":"budprat/Market_Oracle-a2a-mcp","pr":5,"reason":"no test file in diff"}
+{"agent":"cursor","draw":14,"repo":"anonb3ll/exocortex","pr":11,"reason":"no test file in diff"}
+{"agent":"cursor","draw":15,"repo":"Dvelosho/boxing_manager","pr":165,"reason":"kept"}
+{"agent":"cursor","draw":16,"repo":"Simplewyl2000/PaperDaily","pr":152,"reason":"no test file in diff"}
+{"agent":"cursor","draw":17,"repo":"rahulbala1799/printnpack","pr":119,"reason":"no test file in diff"}
+{"agent":"cursor","draw":18,"repo":"neil-sriv/ring","pr":598,"reason":"kept"}
+{"agent":"cursor","draw":19,"repo":"naveenreddyalka/daari","pr":2719,"reason":"no test file in diff"}
+{"agent":"cursor","draw":20,"repo":"localwolfpackai/the-field-notebook","pr":33,"reason":"no test file in diff"}
+{"agent":"cursor","draw":21,"repo":"jackyckma/orbita","pr":135,"reason":"kept"}
+{"agent":"cursor","draw":22,"repo":"veniceai/skills","pr":76,"reason":"no test file in diff"}
+{"agent":"cursor","draw":23,"repo":"budprat/Solopreneur-Studio","pr":4,"reason":"no test file in diff"}
+{"agent":"cursor","draw":24,"repo":"JordanVera/elite_restorations","pr":180,"reason":"no test file in diff"}
+{"agent":"cursor","draw":25,"repo":"HashClawAI/canton-edu","pr":223,"reason":"no test file in diff"}
+{"agent":"cursor","draw":26,"repo":"MrStauss/tool-media-auth-dashboard","pr":2,"reason":"kept"}
+{"agent":"codex","draw":0,"repo":"OICWS/Coscribe","pr":1797,"reason":"kept"}
+{"agent":"codex","draw":1,"repo":"yajra/laravel-datatables-editor","pr":106,"reason":"no test file in diff"}
+{"agent":"codex","draw":2,"repo":"fordhamt/dumhawk","pr":5,"reason":"no test file in diff"}
+{"agent":"codex","draw":3,"repo":"rydak81/BMS-Algorithms","pr":1,"reason":"not this agent (none)"}
+{"agent":"codex","draw":4,"repo":"kunaal-gupta/MosaicDashboard","pr":423,"reason":"no vitest/jest/pytest for the changed test files"}
+{"agent":"codex","draw":5,"repo":"zalmanb38/Chavrusa","pr":183,"reason":"no test file in diff"}
+{"agent":"codex","draw":6,"repo":"rohansanjeevk/4PL-OS","pr":1001,"reason":"no test file in diff"}
+{"agent":"codex","draw":7,"repo":"OKHP3/overkill-hill","pr":334,"reason":"no test file in diff"}
+{"agent":"codex","draw":8,"repo":"micro/go-micro","pr":5152,"reason":"no test file in diff"}
+{"agent":"codex","draw":9,"repo":"koichiro/quick-presenter","pr":597,"reason":"no test file in diff"}
+{"agent":"codex","draw":10,"repo":"DerbSwag/Devops-fastapi-lab","pr":2,"reason":"no test file in diff"}
+{"agent":"codex","draw":11,"repo":"RalphAI-suiii/payment-reconciliation-pipeline","pr":16,"reason":"no test file in diff"}
+{"agent":"codex","draw":12,"repo":"EvgeniyKarnaukh/qrcode-platform","pr":54,"reason":"no vitest/jest/pytest for the changed test files"}
+{"agent":"codex","draw":13,"repo":"npatricksmith-oss/3d-baseball","pr":630,"reason":"no vitest/jest/pytest for the changed test files"}
+{"agent":"codex","draw":14,"repo":"hudsonclavin-cloud/ai-calling","pr":1,"reason":"no vitest/jest/pytest for the changed test files"}
+{"agent":"codex","draw":15,"repo":"bunge12/city-council","pr":926,"reason":"kept"}
+{"agent":"codex","draw":16,"repo":"lsuryatej/marketwatch","pr":1,"reason":"not this agent (none)"}
+{"agent":"codex","draw":17,"repo":"1222-takeshi/ros2-mpu6050-driver","pr":105,"reason":"no test file in diff"}
+{"agent":"codex","draw":18,"repo":"yusufkhatr1/Second-Order","pr":13,"reason":"no test file in diff"}
+{"agent":"codex","draw":19,"repo":"yumens2-byte/investment-alert","pr":40,"reason":"kept"}
+{"agent":"codex","draw":20,"repo":"ahrav/systems-snackpack","pr":145,"reason":"no test file in diff"}
+{"agent":"codex","draw":21,"repo":"rsyslog/rsyslog","pr":7678,"reason":"no test file in diff"}
+{"agent":"codex","draw":22,"repo":"Ugaitz85/Lmdb","pr":5,"reason":"not this agent (none)"}
+{"agent":"codex","draw":23,"repo":"SheruShafiq/raw-webshop","pr":11,"reason":"not this agent (none)"}
+{"agent":"codex","draw":24,"repo":"fxmkdev/cashfolio2","pr":516,"reason":"no test file in diff"}
+{"agent":"codex","draw":25,"repo":"az11/TODO-APP","pr":3,"reason":"no test file in diff"}
+{"agent":"codex","draw":26,"repo":"praveenreddy854/ha-voice-assistant","pr":90,"reason":"no vitest/jest/pytest for the changed test files"}
+{"agent":"codex","draw":27,"repo":"gooson/DUNE","pr":1231,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":0,"repo":"julia-mirku/robin-and-julia-websites","pr":7,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":1,"repo":"Markemp/Cryengine-Importer","pr":129,"reason":"no vitest/jest/pytest for the changed test files"}
+{"agent":"claude-code","draw":2,"repo":"MarcosJVPR/portfolio","pr":7,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":3,"repo":"megaDenryu/Blitzdrache0","pr":986,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":4,"repo":"19h82m/agent-pack","pr":272,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":5,"repo":"ControleOnline/api-platform-integration","pr":448,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":6,"repo":"addisonlynch/korg","pr":51,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":7,"repo":"sarl-valleycom/khazna","pr":19,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":8,"repo":"MintwareDevelopers/Mintware-Beta","pr":644,"reason":"kept"}
+{"agent":"claude-code","draw":9,"repo":"cascode-ai/analog-canvas","pr":3208,"reason":"kept"}
+{"agent":"claude-code","draw":10,"repo":"popcre/ai-devops","pr":3866,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":11,"repo":"dudutriches/TrichesMEP-Hidro","pr":60,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":12,"repo":"jumpstreet25/OnlyMonkes","pr":537,"reason":"kept"}
+{"agent":"claude-code","draw":13,"repo":"DyrALT/ankaros","pr":70,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":14,"repo":"maddada/Ghostex","pr":2075,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":15,"repo":"ummalife/khandaq","pr":2046,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":16,"repo":"canardu1/atlas-ice","pr":107,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":17,"repo":"andreabuttarelli/feega","pr":4286,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":18,"repo":"breadwithmeth/naliv_data2","pr":4,"reason":"no vitest/jest/pytest for the changed test files"}
+{"agent":"claude-code","draw":19,"repo":"thanapatwyii/freefall","pr":13,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":20,"repo":"ROODAY/luthen","pr":5,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":21,"repo":"markoaurelije/marvin-esp-firmware","pr":7,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":22,"repo":"elecdeer/storybook-addon-source-link","pr":93,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":23,"repo":"gatemezing/onto-dissemination","pr":67,"reason":"no vitest/jest/pytest for the changed test files"}
+{"agent":"claude-code","draw":24,"repo":"ormastes/simple","pr":19700,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":25,"repo":"RDG-coop/ridge-points","pr":13,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":26,"repo":"Soul-Brews-Studio/arra-oracle-v3","pr":3491,"reason":"no vitest/jest/pytest for the changed test files"}
+{"agent":"claude-code","draw":27,"repo":"JulesMellot/Banc","pr":55,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":28,"repo":"skiux/topic-matching","pr":94,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":29,"repo":"crutcher/verne","pr":675,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":30,"repo":"Shinj09/nirmaan","pr":24,"reason":"kept"}
+{"agent":"claude-code","draw":31,"repo":"Stan69000/lesingedunumerique","pr":603,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":32,"repo":"kapptivate/ktm-docs-jamdesk","pr":112,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":33,"repo":"ap-creators/gym-app","pr":306,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":34,"repo":"GrayArea-Labs/GrayBench","pr":68,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":35,"repo":"TheRealestNwah/sotc-decomp","pr":5842,"reason":"no test file in diff"}
+{"agent":"claude-code","draw":36,"repo":"therealshxd/scalir","pr":80,"reason":"kept"}
