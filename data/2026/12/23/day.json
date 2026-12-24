@@ -1,0 +1,210 @@
+{
+ "day": "2026-12-23",
+ "measured_at": "2026-12-24T10:21:34.943Z",
+ "seconds": 116,
+ "api_calls": {
+  "core": 409,
+  "search": 27
+ },
+ "sample": {
+  "seed": 20261207,
+  "per_agent": 5,
+  "max_examine": 60,
+  "pool": 120,
+  "max_pages": 12,
+  "max_logs": 40
+ },
+ "stopped_by_deadline": false,
+ "logs": {
+  "tried": 42,
+  "by_status": {
+   "200": 42
+  },
+  "all_gone": false
+ },
+ "agents": {
+  "copilot": {
+   "search_totals": {
+    "author:app/copilot-swe-agent": 48
+   },
+   "pool": 33,
+   "drawn": 33,
+   "kept": 3
+  },
+  "devin": {
+   "search_totals": {
+    "author:app/devin-ai-integration": 1602
+   },
+   "pool": 142,
+   "drawn": 25,
+   "kept": 5
+  },
+  "jules": {
+   "search_totals": {
+    "author:app/google-labs-jules": 3
+   },
+   "pool": 1,
+   "drawn": 1,
+   "kept": 0
+  },
+  "cursor": {
+   "search_totals": {
+    "author:app/cursor": 156,
+    "\"cursor.com/background-agent\" in:body": 13937
+   },
+   "pool": 156,
+   "drawn": 31,
+   "kept": 5
+  },
+  "codex": {
+   "search_totals": {
+    "label:codex": 124,
+    "\"https://chatgpt.com/codex/tasks\" in:body": 0
+   },
+   "pool": 17,
+   "drawn": 17,
+   "kept": 1
+  },
+  "claude-code": {
+   "search_totals": {
+    "\"Generated with Claude Code\" in:body": 397699
+   },
+   "pool": 177,
+   "drawn": 11,
+   "kept": 5
+  }
+ },
+ "frame": {
+  "copilot": [
+   {
+    "query": "author:app/copilot-swe-agent",
+    "slot": "2026-12-23T00:00:00.000Z/24h",
+    "total": 48,
+    "page": 1,
+    "items": 48
+   }
+  ],
+  "devin": [
+   {
+    "query": "author:app/devin-ai-integration",
+    "slot": "2026-12-23T00:00:00.000Z/8h",
+    "total": 449,
+    "page": 4,
+    "items": 100
+   },
+   {
+    "query": "author:app/devin-ai-integration",
+    "slot": "2026-12-23T00:00:00.000Z/8h",
+    "total": 449,
+    "page": 1,
+    "items": 100
+   },
+   {
+    "query": "author:app/devin-ai-integration",
+    "slot": "2026-12-23T00:00:00.000Z/8h",
+    "total": 449,
+    "page": 2,
+    "items": 100
+   },
+   {
+    "query": "author:app/devin-ai-integration",
+    "slot": "2026-12-23T00:00:00.000Z/8h",
+    "total": 449,
+    "page": 3,
+    "items": 100
+   },
+   {
+    "query": "author:app/devin-ai-integration",
+    "slot": "2026-12-23T00:00:00.000Z/8h",
+    "total": 449,
+    "page": 5,
+    "items": 49
+   },
+   {
+    "query": "author:app/devin-ai-integration",
+    "slot": "2026-12-23T16:00:00.000Z/8h",
+    "total": 661,
+    "page": 4,
+    "items": 100
+   },
+   {
+    "query": "author:app/devin-ai-integration",
+    "slot": "2026-12-23T16:00:00.000Z/8h",
+    "total": 661,
+    "page": 3,
+    "items": 100
+   },
+   {
+    "query": "author:app/devin-ai-integration",
+    "slot": "2026-12-23T16:00:00.000Z/8h",
+    "total": 661,
+    "page": 1,
+    "items": 100
+   }
+  ],
+  "jules": [
+   {
+    "query": "author:app/google-labs-jules",
+    "slot": "2026-12-23T00:00:00.000Z/24h",
+    "total": 3,
+    "page": 1,
+    "items": 3
+   }
+  ],
+  "cursor": [
+   {
+    "query": "author:app/cursor",
+    "slot": "2026-12-23T00:00:00.000Z/24h",
+    "total": 156,
+    "page": 1,
+    "items": 100
+   },
+   {
+    "query": "author:app/cursor",
+    "slot": "2026-12-23T00:00:00.000Z/24h",
+    "total": 156,
+    "page": 2,
+    "items": 56
+   },
+   {
+    "query": "\"cursor.com/background-agent\" in:body",
+    "slot": "2026-12-23T17:00:00.000Z/1h",
+    "total": 677,
+    "page": 4,
+    "items": 100
+   }
+  ],
+  "codex": [
+   {
+    "query": "label:codex",
+    "slot": "2026-12-23T00:00:00.000Z/24h",
+    "total": 124,
+    "page": 1,
+    "items": 100
+   },
+   {
+    "query": "label:codex",
+    "slot": "2026-12-23T00:00:00.000Z/24h",
+    "total": 124,
+    "page": 2,
+    "items": 24
+   }
+  ],
+  "claude-code": [
+   {
+    "query": "\"Generated with Claude Code\" in:body",
+    "slot": "2026-12-23T01:00:00.000Z/1h",
+    "total": 14980,
+    "page": 2,
+    "items": 100
+   },
+   {
+    "query": "\"Generated with Claude Code\" in:body",
+    "slot": "2026-12-23T01:00:00.000Z/1h",
+    "total": 14980,
+    "page": 8,
+    "items": 100
+   }
+  ]
+ }
+}
