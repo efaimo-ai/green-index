@@ -1,0 +1,322 @@
+{
+  "month": "2026-12",
+  "days": {
+    "archived": 31,
+    "in_month": 31,
+    "missing": []
+  },
+  "sample": {
+    "seed": 20261207,
+    "per_agent_per_day": 5
+  },
+  "logs": {
+    "tried": 2867,
+    "not_served": 67,
+    "by_status": {
+      "404": 58,
+      "410": 9
+    },
+    "prs_left_undecided": 23,
+    "days_with_no_log": []
+  },
+  "agents": [
+    {
+      "id": "copilot",
+      "name": "Copilot"
+    },
+    {
+      "id": "devin",
+      "name": "Devin"
+    },
+    {
+      "id": "jules",
+      "name": "Jules"
+    },
+    {
+      "id": "cursor",
+      "name": "Cursor"
+    },
+    {
+      "id": "codex",
+      "name": "Codex"
+    },
+    {
+      "id": "claude-code",
+      "name": "Claude Code"
+    }
+  ],
+  "revisions": [],
+  "headline": {
+    "n": 517,
+    "rows": [
+      {
+        "agent": "copilot",
+        "n": 83,
+        "all_ran": 40,
+        "some_ran": 1,
+        "none_ran": 0,
+        "no_test_job": 32,
+        "undecided": 10,
+        "merged_red": 1,
+        "all_ran_share": {
+          "pct": 48.2,
+          "pm": 10.8
+        }
+      },
+      {
+        "agent": "devin",
+        "n": 125,
+        "all_ran": 68,
+        "some_ran": 4,
+        "none_ran": 4,
+        "no_test_job": 23,
+        "undecided": 26,
+        "merged_red": 0,
+        "all_ran_share": {
+          "pct": 54.4,
+          "pm": 8.8
+        }
+      },
+      {
+        "agent": "jules",
+        "n": 4,
+        "all_ran": 1,
+        "some_ran": 0,
+        "none_ran": 0,
+        "no_test_job": 3,
+        "undecided": 0,
+        "merged_red": 0,
+        "all_ran_share": {
+          "pct": 25,
+          "pm": 49
+        }
+      },
+      {
+        "agent": "cursor",
+        "n": 119,
+        "all_ran": 62,
+        "some_ran": 3,
+        "none_ran": 1,
+        "no_test_job": 30,
+        "undecided": 23,
+        "merged_red": 4,
+        "all_ran_share": {
+          "pct": 52.1,
+          "pm": 9
+        }
+      },
+      {
+        "agent": "codex",
+        "n": 34,
+        "all_ran": 22,
+        "some_ran": 1,
+        "none_ran": 1,
+        "no_test_job": 4,
+        "undecided": 6,
+        "merged_red": 1,
+        "all_ran_share": {
+          "pct": 64.7,
+          "pm": 16.3
+        }
+      },
+      {
+        "agent": "claude-code",
+        "n": 152,
+        "all_ran": 73,
+        "some_ran": 1,
+        "none_ran": 3,
+        "no_test_job": 52,
+        "undecided": 23,
+        "merged_red": 4,
+        "all_ran_share": {
+          "pct": 48,
+          "pm": 8
+        }
+      },
+      {
+        "agent": "all",
+        "n": 517,
+        "all_ran": 266,
+        "some_ran": 10,
+        "none_ran": 9,
+        "no_test_job": 144,
+        "undecided": 88,
+        "merged_red": 10,
+        "all_ran_share": {
+          "pct": 51.5,
+          "pm": 4.3
+        }
+      }
+    ],
+    "decided": 285,
+    "none_ran_among_decided": {
+      "n": 9,
+      "pct": 3.2,
+      "pm": 2
+    },
+    "no_trace": {
+      "n": 153,
+      "pct": 29.6,
+      "pm": 3.9
+    },
+    "undecided_by_reason": {
+      "ran, rest unknown": 15,
+      "quiet log": 64,
+      "logs unavailable": 9
+    },
+    "merged_red": {
+      "n": 10,
+      "pct": 1.9
+    }
+  },
+  "every": {
+    "n": 672,
+    "rows": [
+      {
+        "agent": "copilot",
+        "n": 102,
+        "all_ran": 46,
+        "some_ran": 1,
+        "none_ran": 0,
+        "no_test_job": 45,
+        "undecided": 10,
+        "merged_red": 1,
+        "all_ran_share": {
+          "pct": 45.1,
+          "pm": 15.2
+        }
+      },
+      {
+        "agent": "devin",
+        "n": 155,
+        "all_ran": 85,
+        "some_ran": 4,
+        "none_ran": 6,
+        "no_test_job": 27,
+        "undecided": 33,
+        "merged_red": 0,
+        "all_ran_share": {
+          "pct": 54.8,
+          "pm": 8.9
+        }
+      },
+      {
+        "agent": "jules",
+        "n": 4,
+        "all_ran": 1,
+        "some_ran": 0,
+        "none_ran": 0,
+        "no_test_job": 3,
+        "undecided": 0,
+        "merged_red": 0,
+        "all_ran_share": {
+          "pct": 25,
+          "pm": 49
+        }
+      },
+      {
+        "agent": "cursor",
+        "n": 155,
+        "all_ran": 88,
+        "some_ran": 3,
+        "none_ran": 1,
+        "no_test_job": 30,
+        "undecided": 33,
+        "merged_red": 5,
+        "all_ran_share": {
+          "pct": 56.8,
+          "pm": 10.8
+        }
+      },
+      {
+        "agent": "codex",
+        "n": 101,
+        "all_ran": 73,
+        "some_ran": 1,
+        "none_ran": 1,
+        "no_test_job": 4,
+        "undecided": 22,
+        "merged_red": 3,
+        "all_ran_share": {
+          "pct": 72.3,
+          "pm": 14.6
+        }
+      },
+      {
+        "agent": "claude-code",
+        "n": 155,
+        "all_ran": 74,
+        "some_ran": 1,
+        "none_ran": 3,
+        "no_test_job": 53,
+        "undecided": 24,
+        "merged_red": 4,
+        "all_ran_share": {
+          "pct": 47.7,
+          "pm": 8
+        }
+      },
+      {
+        "agent": "all",
+        "n": 672,
+        "all_ran": 367,
+        "some_ran": 10,
+        "none_ran": 11,
+        "no_test_job": 162,
+        "undecided": 122,
+        "merged_red": 13,
+        "all_ran_share": {
+          "pct": 54.6,
+          "pm": 5.2
+        }
+      }
+    ],
+    "decided": 388,
+    "none_ran_among_decided": {
+      "n": 11,
+      "pct": 2.8,
+      "pm": 2.1
+    },
+    "no_trace": {
+      "n": 173,
+      "pct": 25.7,
+      "pm": 4.7
+    },
+    "undecided_by_reason": {
+      "ran, rest unknown": 28,
+      "quiet log": 80,
+      "logs unavailable": 14
+    },
+    "merged_red": {
+      "n": 13,
+      "pct": 1.9
+    },
+    "repositories": 517,
+    "most_from_one_repository": {
+      "copilot": {
+        "n": 11,
+        "of": 102
+      },
+      "devin": {
+        "n": 5,
+        "of": 155
+      },
+      "jules": {
+        "n": 1,
+        "of": 4
+      },
+      "cursor": {
+        "n": 9,
+        "of": 155
+      },
+      "codex": {
+        "n": 13,
+        "of": 101
+      },
+      "claude-code": {
+        "n": 2,
+        "of": 155
+      }
+    }
+  }
+}
